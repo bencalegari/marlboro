@@ -222,6 +222,7 @@ RequiresMountsFor=$worlds" ]; then
 VALHEIM_BEPINEX=denikson/BepInExPack_Valheim/5.4.2350
 VALHEIM_MODS=(
   Advize/PlantEverything/1.21.2
+  Akoozie/ValheimTune/0.7.9
   # Broken on Valheim 1.0: https://github.com/nbusseneau/BetterCartographyTable/issues/21
   # ValheimModding/Jotunn/2.30.2
   # nbusseneau/Better_Cartography_Table/0.8.1
@@ -302,6 +303,41 @@ ${package%/*} ${package##*/}"
 
   log "Valheim mods installed: ${VALHEIM_BEPINEX##*/} BepInEx + ${#VALHEIM_MODS[@]} plugin(s)"
   warn "  restart the Valheim server to load them"
+}
+
+VALHEIM_TUNE_CFG='[Server]
+TargetFrameRate = 60
+
+[Sync]
+SendWindowBytes = 32768
+MinHeadroomBytes = 4096
+AllPeersPerRound = true
+RelayMinIntervalMs = 200
+
+[Steam]
+SendRateMaxBytesPerSec = 1048576'
+
+configure_valheim_tune() {
+  local uuid volume cfg marker owner
+  uuid=$(grep -oE 'VALHEIM_UUID=[0-9a-f-]+' "$SCRIPT_DIR/docker-compose.yml" | head -1 | cut -d= -f2)
+  [ -n "$uuid" ] || return
+  volume=/mnt/tank/pterodactyl/volumes/$uuid
+  [ -d "$volume/BepInEx" ] || return
+
+  cfg=$volume/BepInEx/config/akoozie.valheimtune.cfg
+  marker=$volume/BepInEx/.marlboro-valheimtune-cfg
+  if [ "$(sudo cat "$marker" 2>/dev/null)" = "$VALHEIM_TUNE_CFG" ]; then
+    log "ValheimTune config already applied"
+    return
+  fi
+
+  owner=$(stat -c '%u:%g' "$volume")
+  sudo install -d -o "${owner%:*}" -g "${owner#*:}" "$volume/BepInEx/config"
+  printf '%s\n' "$VALHEIM_TUNE_CFG" | sudo tee "$cfg" >/dev/null
+  printf '%s' "$VALHEIM_TUNE_CFG" | sudo tee "$marker" >/dev/null
+  sudo chown "$owner" "$cfg" "$marker"
+  log "ValheimTune config written"
+  warn "  restart the Valheim server to apply it"
 }
 
 configure_valheim_backups() {
@@ -457,6 +493,7 @@ configure_kernel_tuning
 configure_valheim_world_storage
 configure_valheim_backups
 configure_valheim_mods
+configure_valheim_tune
 if ! op whoami &>/dev/null; then
   log "Sign in to 1Password to continue"
   eval "$(op signin)"
