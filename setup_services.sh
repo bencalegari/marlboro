@@ -376,9 +376,9 @@ configure_adguard() {
   fi
   local candidate changed=unchanged
   candidate=$(mktemp)
-  sudo python3 - "$AG_YAML" "$candidate" <<'PY'
+  sudo python3 - "$AG_YAML" >"$candidate" <<'PY'
 import sys, yaml
-source, destination = sys.argv[1:]
+source = sys.argv[1]
 with open(source) as f: cfg = yaml.safe_load(f) or {}
 dns = cfg.setdefault('dns', {})
 ups = dns.setdefault('upstream_dns', [])
@@ -403,7 +403,7 @@ want_rewrites = [{'domain': 'marlboro', 'answer': '192.168.0.10', 'enabled': Tru
 for rw in want_rewrites:
     if rw not in rewrites:
         rewrites.append(rw)
-with open(destination, 'w') as f: yaml.safe_dump(cfg, f, sort_keys=False, default_flow_style=False)
+yaml.safe_dump(cfg, sys.stdout, sort_keys=False, default_flow_style=False)
 PY
   if ! sudo cmp -s "$candidate" "$AG_YAML"; then
     (cd "$SCRIPT_DIR" && docker compose stop adguard >/dev/null)
@@ -944,6 +944,10 @@ configure_portainer_admin() {
     || warn "  failed to create the admin user"
 }
 
+jellyfin_auth_header() {
+  printf 'Authorization: MediaBrowser Client="Marlboro Setup", Device="Marlboro", DeviceId="marlboro-setup", Version="1.0.0", Token="%s"' "$1"
+}
+
 jellyfin_authenticate() {
   curl -fsS -m10 -X POST http://localhost:8096/Users/AuthenticateByName \
     -H 'Content-Type: application/json' \
@@ -954,19 +958,17 @@ jellyfin_authenticate() {
 
 ensure_jellyfin_library() {
   local token="$1" name="$2" type="$3" path="$4" libraries
-  libraries=$(curl -fsS -m10 -H "X-Emby-Token: $token" http://localhost:8096/Library/VirtualFolders) || return
-  if ! printf '%s' "$libraries" | jq -e --arg name "$name" 'any(.[]; .Name == $name)' >/dev/null; then
-    curl -fsS -m15 -X POST -H "X-Emby-Token: $token" -H 'Content-Type: application/json' \
-      --data '{"LibraryOptions":{}}' \
-      "http://localhost:8096/Library/VirtualFolders?name=$name&collectionType=$type&refreshLibrary=false" >/dev/null || return
-    libraries='[]'
-  fi
-  if printf '%s' "$libraries" | jq -e --arg name "$name" --arg path "$path" \
-      'any(.[]; .Name == $name and any(.Locations[]?; . == $path))' >/dev/null; then
+  libraries=$(curl -fsS -m10 -H "$(jellyfin_auth_header "$token")" http://localhost:8096/Library/VirtualFolders) || return
+  if printf '%s' "$libraries" | jq -e --arg path "$path" 'any(.[]; any(.Locations[]?; . == $path))' >/dev/null; then
     log "  $name library exists"
     return
   fi
-  curl -fsS -m15 -X POST -H "X-Emby-Token: $token" -H 'Content-Type: application/json' \
+  if ! printf '%s' "$libraries" | jq -e --arg name "$name" 'any(.[]; .Name == $name)' >/dev/null; then
+    curl -fsS -m15 -X POST -H "$(jellyfin_auth_header "$token")" -H 'Content-Type: application/json' \
+      --data '{"LibraryOptions":{}}' \
+      "http://localhost:8096/Library/VirtualFolders?name=$name&collectionType=$type&refreshLibrary=false" >/dev/null || return
+  fi
+  curl -fsS -m15 -X POST -H "$(jellyfin_auth_header "$token")" -H 'Content-Type: application/json' \
     -d "$(jq -n --arg path "$path" '{Path:$path}')" \
     "http://localhost:8096/Library/VirtualFolders/Paths?name=$name&refreshLibrary=false" >/dev/null \
     && log "  $name library created" \
@@ -975,7 +977,7 @@ ensure_jellyfin_library() {
 
 ensure_jellyfin_trickplay() {
   local token="$1" configuration desired
-  configuration=$(curl -fsS -m10 -H "X-Emby-Token: $token" http://localhost:8096/System/Configuration) || {
+  configuration=$(curl -fsS -m10 -H "$(jellyfin_auth_header "$token")" http://localhost:8096/System/Configuration) || {
     warn "  could not read the Jellyfin server configuration"
     return
   }
@@ -993,7 +995,7 @@ ensure_jellyfin_trickplay() {
     log "  trickplay acceleration is configured"
     return
   fi
-  curl -fsS -m15 -X POST -H "X-Emby-Token: $token" -H 'Content-Type: application/json' \
+  curl -fsS -m15 -X POST -H "$(jellyfin_auth_header "$token")" -H 'Content-Type: application/json' \
     -d "$desired" http://localhost:8096/System/Configuration >/dev/null \
     && log "  trickplay acceleration enabled (restart Jellyfin to apply)" \
     || warn "  failed to enable trickplay acceleration"
