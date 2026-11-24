@@ -38,18 +38,18 @@ configure_qbit() {
         -H "Referer: $QBIT" "$QBIT/api/v2/auth/login" 2>/dev/null; then
     warn "qBittorrent unreachable/login failed on :8181 — skipping"; return
   fi
-  local desired='{"save_path":"/data/downloads/complete","temp_path_enabled":true,"temp_path":"/data/downloads/incomplete","max_ratio_enabled":true,"max_ratio":1,"max_seeding_time_enabled":true,"max_seeding_time":20160,"max_ratio_act":2}'
+  local desired='{"save_path":"/data/downloads/complete","temp_path_enabled":true,"temp_path":"/data/downloads/incomplete","max_ratio_enabled":true,"max_ratio":1,"max_seeding_time_enabled":true,"max_seeding_time":20160,"max_ratio_act":3,"queueing_enabled":false}'
   local cur
   cur=$(curl -s -m10 -b "$cj" -H "Referer: $QBIT" "$QBIT/api/v2/app/preferences")
   if echo "$cur" | jq -e '
         .save_path=="/data/downloads/complete" and .temp_path_enabled==true and .temp_path=="/data/downloads/incomplete"
         and .max_ratio_enabled==true and .max_ratio==1 and .max_seeding_time_enabled==true
-        and .max_seeding_time==20160 and .max_ratio_act==2' >/dev/null 2>&1; then
+        and .max_seeding_time==20160 and .max_ratio_act==3 and .queueing_enabled==false' >/dev/null 2>&1; then
     log "  save paths + share limits already set"
   else
     curl -fsS -m10 -b "$cj" -H "Referer: $QBIT" \
       --data-urlencode "json=$desired" "$QBIT/api/v2/app/setPreferences" >/dev/null
-    log "  save paths + share limits applied (ratio 1.0 / 336h / remove+delete)"
+    log "  save paths + share limits applied (ratio 1.0 / 336h: remove torrent + downloads copy, library hardlink kept; no queueing)"
   fi
 }
 
