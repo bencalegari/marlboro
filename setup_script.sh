@@ -153,6 +153,30 @@ configure_kernel_tuning() {
   rm -f "$candidate"
 }
 
+configure_zsa_keyboard_access() {
+  # Keymapp (ZSA's layout/flashing app) talks to the Wireless Voyager through
+  # /dev/hidraw* and, when flashing, the raw USB bootloader device. Both are
+  # root-only by default, so Keymapp reports "Permission denied". These are the
+  # rules ZSA publishes for vendor 3297 (Voyager) and 16c0 (older boards), plus
+  # the STM32 DFU bootloader used by the Moonlander/Planck EZ.
+  local destination candidate
+  destination=/etc/udev/rules.d/50-zsa.rules
+  candidate=$(mktemp)
+  cat > "$candidate" <<'RULES'
+# ZSA keyboards: Keymapp / Oryx live training and flashing
+KERNEL=="hidraw*", ATTRS{idVendor}=="16c0", MODE="0664", GROUP="plugdev", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="3297", MODE="0664", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="3297", MODE:="0666", SYMLINK+="ignition_dfu"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="df11", MODE:="0666", SYMLINK+="stm32_dfu"
+RULES
+  if ! sudo cmp -s "$candidate" "$destination"; then
+    sudo install -D -m 0644 "$candidate" "$destination"
+    sudo udevadm control --reload-rules
+    sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=usb
+  fi
+  rm -f "$candidate"
+}
+
 configure_valheim_world_storage() {
   # Valheim's saves are small but write-heavy, and /mnt/tank is four SMR
   # drives: chunk writes ran to nearly three seconds with nine players online
@@ -501,6 +525,7 @@ configure_docker_daemon
 configure_system_dns
 configure_network_services
 configure_kernel_tuning
+configure_zsa_keyboard_access
 configure_valheim_world_storage
 configure_valheim_backups
 configure_valheim_mods
