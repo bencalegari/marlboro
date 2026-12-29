@@ -69,9 +69,9 @@ install_onepassword_cli() {
   sudo install -m 0644 "$key_candidate" /usr/share/keyrings/1password-archive-keyring.gpg
   rm -f "$key_candidate"
   source_candidate=$(mktemp)
-  printf 'deb [arch=%s signed-by=/usr/share/keyrings/1password-archive-keyring.gpg] https://downloads.1password.com/linux/debian/%s stable main\n' \
+  printf 'Types: deb\nURIs: https://downloads.1password.com/linux/debian/%s\nSuites: stable\nComponents: main\nArchitectures: %s\nSigned-By: /usr/share/keyrings/1password-archive-keyring.gpg\n' \
     "$architecture" "$architecture" > "$source_candidate"
-  sudo install -m 0644 "$source_candidate" /etc/apt/sources.list.d/1password.list
+  sudo install -m 0644 "$source_candidate" /etc/apt/sources.list.d/1password.sources
   rm -f "$source_candidate"
   sudo apt-get update -qq
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y 1password-cli
@@ -409,6 +409,17 @@ configure_system_dns() {
   fi
 }
 
+configure_network_services() {
+  systemctl is-active --quiet NetworkManager || return 0
+  local unit
+  for unit in systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service; do
+    if systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+      sudo systemctl disable --now "$unit"
+    fi
+  done
+  sudo systemctl reset-failed systemd-networkd-wait-online.service 2>/dev/null || true
+}
+
 ensure_password() {
   local title="$1"
   local username="$2"
@@ -489,6 +500,7 @@ prompt_plex_claim() {
 bootstrap_host_tools
 configure_docker_daemon
 configure_system_dns
+configure_network_services
 configure_kernel_tuning
 configure_valheim_world_storage
 configure_valheim_backups
@@ -541,7 +553,6 @@ ensure_password "Marlboro NAS - Pterodactyl Admin"        "ben"
 prompt_external_item "Marlboro NAS - DuckDNS" token
 prompt_external_item "Marlboro NAS - IGDB" client_id secret
 prompt_external_item "Marlboro NAS - Screenscraper" username password
-prompt_external_item "Marlboro NAS - Tailscale" api_key
 prompt_external_item "Marlboro NAS - Speedtest Tracker" api_token
 prompt_external_item "Marlboro NAS - Twilio" account_sid auth_token from_number
 prompt_external_item "Marlboro NAS - SMS Allowlist" allowlist
@@ -574,7 +585,6 @@ COOLIFY_PUSHER_APP_KEY=$(pull_field "Marlboro NAS - Coolify Pusher App Key" pass
 COOLIFY_PUSHER_APP_SECRET=$(pull_field "Marlboro NAS - Coolify Pusher Secret" password)
 SONARR_API_KEY=$(pull_field "Marlboro NAS - Sonarr" api_key)
 RADARR_API_KEY=$(pull_field "Marlboro NAS - Radarr" api_key)
-TAILSCALE_API_KEY=$(pull_field "Marlboro NAS - Tailscale" api_key)
 TAILSCALE_HOSTNAME=$(pull_field "Marlboro NAS - Network" tailscale-hostname)
 NGINX_PROXY_URL=http://nginx-proxy-manager:81
 NGINX_EMAIL_ID=$(pull_field "Marlboro NAS - Nginx Proxy Manager" username)
