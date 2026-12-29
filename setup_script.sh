@@ -6,7 +6,6 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ENV_FILE="$SCRIPT_DIR/.env"
 TAG="marlboro-nas"
 VAULT="Private"
-REBOOT_NEEDED=0
 COMPOSE_SERVICES=()
 if [ -n "${MARLBORO_COMPOSE_SERVICES:-}" ]; then
   read -r -a COMPOSE_SERVICES <<<"$MARLBORO_COMPOSE_SERVICES"
@@ -524,7 +523,6 @@ ensure_password "Marlboro NAS - Nginx Proxy Manager"  "admin@example.com"
 ensure_password "Marlboro NAS - Portainer"            "admin"
 ensure_password "Marlboro NAS - Sonarr"                "admin"
 ensure_password "Marlboro NAS - Radarr"                "admin"
-ensure_password "Marlboro NAS - Sunshine"              "admin"
 ensure_password "Marlboro NAS - RomM DB"              "romm-user"
 ensure_password "Marlboro NAS - RomM DB Root"         "root"
 ensure_secret   "Marlboro NAS - RomM Auth Secret"     "romm" "$(openssl rand -hex 32)"
@@ -852,208 +850,6 @@ if command -v tailscale &>/dev/null; then
   fi
 fi
 
-configure_sunshine() {
-  local USER_NAME CONF_DIR SWAY_DIR UNIT_DIR AS_FILE GDM_CONF
-  local SUNSHINE_VERSION DEB DEB_URL IDLE_TIMEOUT ICON RA_SVG ORIGINS bak tmp
-  local -a PKGS
-  USER_NAME="$(id -un)"
-  CONF_DIR="$HOME/.config/sunshine"
-  SWAY_DIR="$HOME/.config/sway"
-  UNIT_DIR="$HOME/.config/systemd/user"
-  AS_FILE="/var/lib/AccountsService/users/$USER_NAME"
-  GDM_CONF="/etc/gdm3/custom.conf"
-  SUNSHINE_VERSION="v2026.516.143833"
-  DEB="sunshine-ubuntu-26.04-amd64.deb"
-  DEB_URL="https://github.com/LizardByte/Sunshine/releases/download/${SUNSHINE_VERSION}/${DEB}"
-  IDLE_TIMEOUT=300
-
-  log "Sunshine: provisioning stream host (sway + KMS)"
-  if [ "$(id -u)" -eq 0 ]; then log "  running as root — skipping Sunshine (needs normal user for \$HOME + systemctl --user)"; return; fi
-  command -v curl >/dev/null || { log "  curl not found — skipping Sunshine"; return; }
-  mkdir -p "$CONF_DIR" "$SWAY_DIR" "$UNIT_DIR"
-
-  systemctl --user disable --now weston.service 2>/dev/null || true
-  if [ -f "$UNIT_DIR/sunshine.service" ] && grep -q 'sunshine.AppImage' "$UNIT_DIR/sunshine.service"; then rm -f "$UNIT_DIR/sunshine.service"; fi
-  rm -f "$UNIT_DIR/weston.service"
-  if flatpak list --columns=application 2>/dev/null | grep -qx dev.lizardbyte.app.Sunshine; then
-    log "  removing Flatpak Sunshine (can't KMS-capture)…"; sudo flatpak uninstall -y --system dev.lizardbyte.app.Sunshine
-  fi
-
-  PKGS=()
-  command -v sway         >/dev/null || PKGS+=(sway)
-  command -v swayidle     >/dev/null || PKGS+=(swayidle)
-  command -v retroarch    >/dev/null || PKGS+=(retroarch)
-  command -v rsvg-convert >/dev/null || PKGS+=(librsvg2-bin)
-  if [ "${#PKGS[@]}" -gt 0 ]; then log "  installing: ${PKGS[*]}…"; sudo apt-get update -qq; sudo apt-get install -y "${PKGS[@]}"; fi
-
-  if ! dpkg-query -W sunshine >/dev/null 2>&1; then
-    log "  installing $DEB ($SUNSHINE_VERSION)…"
-    tmp="$(mktemp -d)"
-    if ! curl -fL "$DEB_URL" -o "$tmp/$DEB"; then log "  ERROR: download failed: $DEB_URL — skipping Sunshine"; rm -rf "$tmp"; return; fi
-    sudo apt-get install -y "$tmp/$DEB"; rm -rf "$tmp"
-  else
-    log "  sunshine already installed (dpkg $(dpkg-query -W -f='${Version}' sunshine))"
-  fi
-  getcap /usr/bin/sunshine 2>/dev/null | grep -q cap_sys_admin || log "  WARNING: /usr/bin/sunshine missing cap_sys_admin — KMS capture will fail (reinstall the .deb)"
-
-  if ! id -nG "$USER_NAME" | tr ' ' '\n' | grep -qx input; then log "  adding $USER_NAME to 'input' group…"; sudo usermod -aG input "$USER_NAME"; REBOOT_NEEDED=1; fi
-
-  if [ -f "$GDM_CONF" ] && ! grep -qE '^\s*AutomaticLoginEnable\s*=\s*[Tt]rue' "$GDM_CONF"; then
-    log "  enabling GDM autologin for $USER_NAME…"
-    sudo sed -i -E "/^\[daemon\]/a AutomaticLoginEnable=True\nAutomaticLogin=$USER_NAME" "$GDM_CONF"; REBOOT_NEEDED=1
-  fi
-  if ! sudo grep -qE '^\s*Session\s*=\s*sway' "$AS_FILE" 2>/dev/null; then
-    log "  setting autologin session -> sway…"
-    sudo python3 - "$AS_FILE" <<'PY'
-import configparser, os, sys
-p = sys.argv[1]
-c = configparser.ConfigParser(); c.optionxform = str
-if os.path.exists(p): c.read(p)
-if not c.has_section("User"): c.add_section("User")
-c["User"]["Session"] = "sway"
-c["User"]["XSession"] = "sway"
-with open(p, "w") as f:
-    for s in c.sections():
-        f.write("[%s]\n" % s)
-        for k, v in c[s].items(): f.write("%s=%s\n" % (k, v))
-        f.write("\n")
-PY
-    REBOOT_NEEDED=1
-  fi
-
-  log "  writing sway config + sway-session.target…"
-  cat > "$SWAY_DIR/config" <<'EOF'
-include /etc/sway/config
-
-exec systemctl --user import-environment WAYLAND_DISPLAY DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP && \
-     dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP=sway && \
-     systemctl --user start sway-session.target
-
-output * power on
-EOF
-  cat > "$UNIT_DIR/sway-session.target" <<'EOF'
-[Unit]
-Description=sway compositor session
-Documentation=man:systemd.special(7)
-BindsTo=graphical-session.target
-Wants=graphical-session-pre.target
-After=graphical-session-pre.target
-EOF
-
-  log "  writing display.sh + swayidle.service (idle ${IDLE_TIMEOUT}s)…"
-  cat > "$CONF_DIR/display.sh" <<'EOF'
-#!/bin/bash
-export SWAYSOCK="${SWAYSOCK:-$(ls -t /run/user/$(id -u)/sway-ipc.*.sock 2>/dev/null | head -1)}"
-case "$1" in
-  wake)         swaymsg 'output * power on' ;;
-  blank)        swaymsg 'output * power off' ;;
-  stream-start) swaymsg 'output * power on'; systemctl --user stop swayidle.service ;;
-  stream-end)   systemctl --user restart swayidle.service ;;
-  *) echo "usage: display.sh {blank|wake|stream-start|stream-end}" >&2; exit 2 ;;
-esac
-EOF
-  chmod +x "$CONF_DIR/display.sh"
-  cat > "$UNIT_DIR/swayidle.service" <<EOF
-[Unit]
-Description=swayidle - blank the shared monitor after inactivity
-PartOf=graphical-session.target
-After=graphical-session.target
-
-[Service]
-Type=simple
-ExecStart=/usr/bin/swayidle -w timeout $IDLE_TIMEOUT '$CONF_DIR/display.sh blank' resume '$CONF_DIR/display.sh wake'
-Restart=on-failure
-
-[Install]
-WantedBy=graphical-session.target
-EOF
-
-  ICON="$CONF_DIR/retroarch.png"
-  RA_SVG="/usr/share/icons/hicolor/scalable/apps/com.libretro.RetroArch.svg"
-  if [ ! -f "$ICON" ]; then
-    if command -v rsvg-convert >/dev/null && [ -f "$RA_SVG" ]; then log "  rendering RetroArch icon…"; rsvg-convert -w 256 -h 256 "$RA_SVG" -o "$ICON"
-    elif [ -f /usr/share/sunshine/box.png ]; then cp /usr/share/sunshine/box.png "$ICON"; fi
-  fi
-
-  ORIGINS="$(ip -4 -o addr show scope global 2>/dev/null \
-             | awk '$2 !~ /^(docker|br-|veth|virbr|lo)/ {print $4}' | cut -d/ -f1 \
-             | sed 's#^#https://#; s#$#:47990#' | paste -sd, -)"
-  if [ ! -f "$CONF_DIR/sunshine.conf" ] \
-     || ! grep -qE '^\s*capture\s*=\s*kms' "$CONF_DIR/sunshine.conf" \
-     || ! grep -q 'global_prep_cmd' "$CONF_DIR/sunshine.conf"; then
-    if [ -f "$CONF_DIR/sunshine.conf" ]; then
-      bak="$CONF_DIR/sunshine.conf.bak.$(date +%Y%m%d%H%M%S)"
-      log "  stale sunshine.conf — backing up -> $bak and rewriting"; cp -a "$CONF_DIR/sunshine.conf" "$bak"
-    fi
-    log "  writing sunshine.conf (kms + vaapi + csrf + global_prep_cmd)…"
-    cat > "$CONF_DIR/sunshine.conf" <<EOF
-capture = kms
-encoder = vaapi
-adapter_name = /dev/dri/renderD128
-origin_web_ui_allowed = wan
-csrf_allowed_origins = $ORIGINS
-global_prep_cmd = [{"do":"$CONF_DIR/display.sh stream-start","undo":"$CONF_DIR/display.sh stream-end","elevated":"false"}]
-EOF
-    sed -i '/^csrf_allowed_origins = *$/d' "$CONF_DIR/sunshine.conf"
-  fi
-
-  if [ ! -f "$CONF_DIR/apps.json" ]; then
-    log "  seeding apps.json (Desktop / Steam / RetroArch)…"
-    cat > "$CONF_DIR/apps.json" <<'EOF'
-{
-  "env": { "PATH": "$(PATH):$(HOME)/.local/bin" },
-  "apps": [
-    { "name": "Desktop", "image-path": "desktop.png" },
-    {
-      "name": "Steam Big Picture",
-      "detached": ["setsid steam steam://open/bigpicture"],
-      "prep-cmd": [ { "do": "", "undo": "setsid steam steam://close/bigpicture" } ],
-      "image-path": "steam.png"
-    },
-    { "name": "RetroArch", "cmd": "retroarch", "auto-detach": false, "image-path": "__ICON__" }
-  ]
-}
-EOF
-    sed -i "s#__ICON__#$ICON#" "$CONF_DIR/apps.json"
-  fi
-
-  if [ -f "$CONF_DIR/sunshine_state.json" ] && python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("username") else 1)' "$CONF_DIR/sunshine_state.json" 2>/dev/null; then
-    log "  web-UI credentials already set — leaving as-is (clear them to re-seed from 1Password)"
-  else
-    local s_user s_pass was_active
-    s_user=$(pull_field "Marlboro NAS - Sunshine" username)
-    s_pass=$(pull_field "Marlboro NAS - Sunshine" password)
-    if [ -n "$s_user" ] && [ -n "$s_pass" ]; then
-      log "  seeding web-UI credentials from 1Password (Marlboro NAS - Sunshine)…"
-      was_active=0; systemctl --user is-active --quiet app-dev.lizardbyte.app.Sunshine.service && was_active=1
-      [ "$was_active" -eq 1 ] && systemctl --user stop app-dev.lizardbyte.app.Sunshine.service
-      if sunshine --creds "$s_user" "$s_pass" >/dev/null 2>&1; then
-        log "  credentials set (Sunshine-hashed; pairings preserved)"
-      else
-        log "  WARNING: 'sunshine --creds' failed — set the password in the web UI"
-      fi
-      [ "$was_active" -eq 1 ] && systemctl --user start app-dev.lizardbyte.app.Sunshine.service
-    else
-      log "  'Marlboro NAS - Sunshine' username/password not in 1Password — set the web-UI login manually"
-    fi
-  fi
-
-  log "  writing Sunshine ExecStartPre wake drop-in…"
-  local DROPIN_DIR="$UNIT_DIR/app-dev.lizardbyte.app.Sunshine.service.d"
-  mkdir -p "$DROPIN_DIR"
-  cat > "$DROPIN_DIR/override.conf" <<EOF
-[Service]
-ExecStartPre=-$CONF_DIR/display.sh wake
-ExecStartPre=-/usr/bin/systemctl --user restart swayidle.service
-EOF
-
-  systemctl --user daemon-reload
-  systemctl --user enable app-dev.lizardbyte.app.Sunshine.service >/dev/null 2>&1 || true
-  systemctl --user enable swayidle.service >/dev/null 2>&1 || true
-  log "  Sunshine provisioned (services enabled; start on next sway session)"
-}
-[ "${MARLBORO_SKIP_SUNSHINE:-0}" = "1" ] || configure_sunshine
-
 configure_samba() {
   log "Provisioning Samba (SMB share of /mnt/tank)…"
   local SMB_USER="bcalegari" WORKGROUP="WORKGROUP" LAN_IFACES="enp4s0 wlp3s0"
@@ -1334,9 +1130,4 @@ echo ""
 echo "  Setup complete. .env written to: $ENV_FILE"
 echo "  Tag: $TAG | Vault: $VAULT"
 echo ""
-if [ "$REBOOT_NEEDED" -eq 1 ]; then
-  echo "  ! REBOOT REQUIRED (Sunshine): applies the sway autologin session + 'input' group."
-  echo "    After reboot: finish the Sunshine web-UI setup and pair Moonlight."
-  echo ""
-fi
 echo "  Stack started and reconciled."

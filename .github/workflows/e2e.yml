@@ -21,7 +21,6 @@ jobs:
       COMPOSE_FILE: docker-compose.yml:tests/e2e/docker-compose.yml
       MARLBORO_COMPOSE_SERVICES: ${{ matrix.services }}
       MARLBORO_SKIP_SAMBA: "1"
-      MARLBORO_SKIP_SUNSHINE: "1"
     steps:
       - uses: actions/checkout@v4
       - name: Prepare disposable host

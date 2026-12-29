@@ -350,12 +350,6 @@ pages:
               - title: AdGuard Home
                 url: http://adguard:3001
                 same-tab: true
-              - title: Sunshine
-                url: https://192.168.0.10:47990
-                allow-insecure: true
-                alt-status-codes:
-                  - 401
-                same-tab: true
               - title: Prowlarr
                 url: http://prowlarr:9696
                 same-tab: true
@@ -541,8 +535,6 @@ pages:
                     url: http://192.168.0.10:8194
                   - title: Scrutiny
                     url: http://192.168.0.10:8085
-                  - title: Sunshine
-                    url: https://192.168.0.10:47990
               - title: Marlboro (Tailscale)
                 links:
                   - title: Glance
@@ -585,8 +577,6 @@ pages:
                     url: http://${TAILSCALE_HOSTNAME}:8194
                   - title: Scrutiny
                     url: http://${TAILSCALE_HOSTNAME}:8085
-                  - title: Sunshine
-                    url: https://${TAILSCALE_HOSTNAME}:47990
               - title: External
                 links:
                   - title: Jellyfin (DuckDNS)
@@ -778,7 +768,6 @@ pages:
               - glanceapp/glance
               - jellyfin/jellyfin
               - linuxserver/docker-plex
-              - LizardByte/Sunshine
               - AdguardTeam/AdGuardHome
               - linuxserver/docker-prowlarr
               - Radarr/Radarr

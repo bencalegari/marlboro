@@ -42,7 +42,7 @@ Complete only the setup that applies:
 - Bazarr: connect Sonarr and Radarr and add subtitle providers.
 - Plex: add movie and TV libraries from `/media/movies` and `/media/tv`. Leave Plex DLNA disabled because Jellyfin also uses host networking.
 - Seerr: connect Jellyfin, Sonarr, and Radarr.
-- Immich, RomM, Uptime Kuma, and Sunshine: create their initial accounts. Pair Moonlight with Sunshine.
+- Immich, RomM, and Uptime Kuma: create their initial accounts.
 
 ## SMS bridge
 
