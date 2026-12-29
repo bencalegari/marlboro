@@ -850,6 +850,71 @@ if command -v tailscale &>/dev/null; then
   fi
 fi
 
+TOSHY_REF=39a41c759cf4405b03e1199c38064cc7a5bbac93
+
+toshy_installed() {
+  [ -x "$HOME/.config/toshy/.venv/bin/python" ] \
+    && systemctl --user cat toshy-config.service >/dev/null 2>&1
+}
+
+reconcile_toshy_xkb() {
+  # Toshy emits Cmd as Right Ctrl, so any XKB option that swaps Ctrl with the
+  # Super/Win keys turns its shortcuts back into Super+key and nothing fires.
+  local current wanted
+  current=$(gsettings get org.gnome.desktop.input-sources xkb-options)
+  wanted=$(CURRENT="$current" python3 - <<'PY'
+import ast
+import os
+import re
+
+raw = os.environ["CURRENT"].removeprefix("@as ")
+options = ast.literal_eval(raw)
+kept = [o for o in options if not re.match(r"(ctrl:swap_[lr]?win|altwin:)", o)]
+print(str(kept))
+PY
+)
+  if [ "$wanted" = "$current" ] || { [ "$current" = "@as []" ] && [ "$wanted" = "[]" ]; }; then
+    log "XKB options leave modifiers to Toshy"
+    return
+  fi
+  log "Removing Ctrl/Super-swapping XKB options for Toshy"
+  # Mutter can keep a swap it has already loaded when the list only shrinks,
+  # so load a different keymap first to make it rebuild from the final list.
+  gsettings set org.gnome.desktop.input-sources xkb-options "['lv3:ralt_switch']"
+  sleep 1
+  gsettings set org.gnome.desktop.input-sources xkb-options "$wanted"
+}
+
+configure_toshy() {
+  # Toshy gives the desktop Mac-style shortcuts (Cmd+C/V/X/W/Q, Cmd+Tab, and
+  # terminal-aware copy/paste). Its installer needs the logged-in GNOME
+  # session to install the window-context extension, so it is skipped from
+  # SSH, as root, or on a headless host.
+  if [ "$(id -u)" -eq 0 ]; then
+    log "Toshy: running as root, skipping (it installs into the user's session)"
+    return
+  fi
+  if [[ ":${XDG_CURRENT_DESKTOP:-}:" != *:GNOME:* ]] || [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] \
+      || ! command -v gsettings >/dev/null; then
+    log "Toshy: no GNOME session, skipping (rerun setup from a desktop terminal)"
+    return
+  fi
+  if toshy_installed; then
+    log "Toshy already installed"
+  else
+    local work_dir
+    work_dir=$(mktemp -d)
+    log "Installing Toshy ${TOSHY_REF:0:12} (interactive)"
+    curl -fsSL "https://github.com/RedBearAK/toshy/archive/${TOSHY_REF}.zip" -o "$work_dir/toshy.zip"
+    unzip -q "$work_dir/toshy.zip" -d "$work_dir"
+    (cd "$work_dir"/[Tt]oshy-"$TOSHY_REF" && python3 setup_toshy.py install)
+    rm -rf "$work_dir"
+    toshy_installed || err "Toshy installer finished without the toshy-config service"
+    log "Toshy installed; log out and back in to pick up the input group"
+  fi
+  reconcile_toshy_xkb
+}
+
 configure_samba() {
   log "Provisioning Samba (SMB share of /mnt/tank)…"
   local SMB_USER="bcalegari" WORKGROUP="WORKGROUP" LAN_IFACES="enp4s0 wlp3s0"
@@ -1124,6 +1189,7 @@ start_and_reconcile_stack() {
   fi
 }
 
+[ "${MARLBORO_SKIP_TOSHY:-0}" = "1" ] || configure_toshy
 [ "${MARLBORO_SKIP_SAMBA:-0}" = "1" ] || configure_samba
 start_and_reconcile_stack
 echo ""
