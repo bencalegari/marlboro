@@ -171,6 +171,33 @@ configure_zram() {
   rm -f "$candidate"
 }
 
+configure_smc_autopoweron() {
+  # Mac mini: power back on by itself when AC returns after an outage. The SMC
+  # key AUPO controls this, and only macOS normally sets it, so a boot-time
+  # oneshot re-applies it with a patched applesmc build (see
+  # host/smc-autopoweron). Skipped on hardware without an Apple SMC.
+  [ -e /sys/bus/acpi/devices/APP0001:00 ] || return 0
+  local src="$SCRIPT_DIR/host/smc-autopoweron" changed=0
+  install_apt_packages build-essential "linux-headers-$(uname -r)"
+  sudo install -d /usr/local/src/smc-autopoweron
+  local pair from to mode
+  for pair in "applesmc.c:/usr/local/src/smc-autopoweron/applesmc.c:0644" \
+              "Makefile:/usr/local/src/smc-autopoweron/Makefile:0644" \
+              "smc-autopoweron:/usr/local/sbin/smc-autopoweron:0755" \
+              "smc-autopoweron.service:/etc/systemd/system/smc-autopoweron.service:0644"; do
+    IFS=: read -r from to mode <<<"$pair"
+    if ! sudo cmp -s "$src/$from" "$to"; then
+      sudo install -m "$mode" "$src/$from" "$to"
+      changed=1
+    fi
+  done
+  # A changed driver source must be rebuilt.
+  [ "$changed" -eq 1 ] && sudo rm -rf /var/lib/smc-autopoweron
+  sudo systemctl daemon-reload
+  sudo systemctl enable smc-autopoweron.service >/dev/null
+  sudo systemctl start smc-autopoweron.service
+}
+
 configure_zsa_keyboard_access() {
   # Keymapp (ZSA's layout/flashing app) talks to the Wireless Voyager through
   # /dev/hidraw* and, when flashing, the raw USB bootloader device. Both are
@@ -338,6 +365,7 @@ configure_system_dns
 configure_network_services
 configure_zram
 configure_kernel_tuning
+configure_smc_autopoweron
 configure_zsa_keyboard_access
 configure_login_prompt
 if ! op whoami &>/dev/null; then

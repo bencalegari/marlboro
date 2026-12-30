@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Set the Apple SMC key AUPO to 1 so the Mac mini powers on by itself when AC
+# power returns after an outage (macOS "Start up automatically after a power
+# failure"). The stock applesmc driver can read SMC keys but not write them, so
+# this builds a copy of the T2 kernel's applesmc with one extra writable
+# attribute (auto_poweron), swaps it in long enough to write the key, then puts
+# the stock module back. No-op when AUPO is already 1.
+set -euo pipefail
+
+SRC=/usr/local/src/smc-autopoweron
+KVER=$(uname -r)
+BUILD=/var/lib/smc-autopoweron/$KVER
+
+smc_dev() {
+  # The driver's attributes appear once probe finishes.
+  local d=/sys/bus/acpi/devices/APP0001:00 attr=${1:-key_count} i
+  for ((i = 0; i < 50; i++)); do
+    [ -f "$d/$attr" ] && { echo "$d"; return; }
+    sleep 0.1
+  done
+}
+
+read_aupo() {
+  # Find AUPO by walking the stock driver's key index.
+  local dev=$1 count i
+  count=$(cat "$dev/key_count")
+  for ((i = 0; i < count; i++)); do
+    echo "$i" > "$dev/key_at_index"
+    if [ "$(cat "$dev/key_at_index_name")" = AUPO ]; then
+      od -An -tu1 "$dev/key_at_index_data" | tr -d ' '
+      return
+    fi
+  done
+  echo "AUPO key not found" >&2; return 1
+}
+
+modprobe applesmc
+dev=$(smc_dev)
+[ -n "$dev" ] || { echo "no Apple SMC (APP0001) found" >&2; exit 1; }
+if [ -f "$dev/auto_poweron" ]; then current=$(cat "$dev/auto_poweron"); else current=$(read_aupo "$dev"); fi
+if [ "$current" = 1 ]; then echo "AUPO already 1"; exit 0; fi
+
+if [ ! -f "$BUILD/applesmc.ko" ]; then
+  rm -rf "$BUILD"; mkdir -p "$BUILD"
+  cp "$SRC/applesmc.c" "$SRC/Makefile" "$BUILD/"
+  make -s -C "/lib/modules/$KVER/build" M="$BUILD" modules
+fi
+
+modprobe -r applesmc
+restore() { rmmod applesmc 2>/dev/null || true; modprobe applesmc; }
+trap restore EXIT
+insmod "$BUILD/applesmc.ko"
+dev=$(smc_dev auto_poweron)
+[ -n "$dev" ] || { echo "patched applesmc did not expose auto_poweron" >&2; exit 1; }
+echo 1 > "$dev/auto_poweron"
+echo "AUPO $current -> $(cat "$dev/auto_poweron")"

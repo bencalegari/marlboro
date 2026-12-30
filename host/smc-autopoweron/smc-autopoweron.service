@@ -1,0 +1,10 @@
+[Unit]
+Description=Power on automatically after AC power loss (Apple SMC AUPO=1)
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/smc-autopoweron
+
+[Install]
+WantedBy=multi-user.target
