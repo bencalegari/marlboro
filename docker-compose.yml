@@ -1,8 +1,15 @@
+# Every long-running service carries a mem_limit. The host has about 7 GB and
+# is also a desktop, so a container that leaks or spikes is stopped by the
+# OOM killer inside its own cgroup rather than pushing the whole box into swap
+# and taking the browser down with it. Limits sit at roughly 1.5-2x the peak
+# each service reached under normal use (memory.peak, December 2026); raise
+# one if `docker inspect <name> --format '{{.State.OOMKilled}}'` says true.
 services:
 
 
   jellyfin:
     container_name: jellyfin
+    mem_limit: 1536m
     image: jellyfin/jellyfin:12
     restart: unless-stopped
     labels:
@@ -19,6 +26,7 @@ services:
 
   plex:
     container_name: plex
+    mem_limit: 1g
     image: lscr.io/linuxserver/plex
     restart: unless-stopped
     labels:
@@ -39,6 +47,7 @@ services:
 
   adguard:
     container_name: adguard
+    mem_limit: 512m
     image: adguard/adguardhome
     restart: unless-stopped
     labels:
@@ -57,6 +66,7 @@ services:
 
   flaresolverr:
     container_name: flaresolverr
+    mem_limit: 1536m
     image: ghcr.io/flaresolverr/flaresolverr:latest
     restart: unless-stopped
     labels:
@@ -72,6 +82,7 @@ services:
 
   prowlarr:
     container_name: prowlarr
+    mem_limit: 384m
     image: lscr.io/linuxserver/prowlarr
     restart: unless-stopped
     labels:
@@ -90,6 +101,7 @@ services:
 
   radarr:
     container_name: radarr
+    mem_limit: 512m
     image: lscr.io/linuxserver/radarr
     restart: unless-stopped
     labels:
@@ -111,6 +123,7 @@ services:
 
   sonarr:
     container_name: sonarr
+    mem_limit: 512m
     image: lscr.io/linuxserver/sonarr
     restart: unless-stopped
     labels:
@@ -132,6 +145,7 @@ services:
 
   bazarr:
     container_name: bazarr
+    mem_limit: 512m
     image: lscr.io/linuxserver/bazarr
     restart: unless-stopped
     labels:
@@ -154,6 +168,7 @@ services:
 
   profilarr:
     container_name: profilarr
+    mem_limit: 1g
     image: ghcr.io/dictionarry-hub/profilarr:2.2.0
     restart: unless-stopped
     labels:
@@ -172,6 +187,7 @@ services:
 
   seerr:
     container_name: seerr
+    mem_limit: 512m
     image: ghcr.io/seerr-team/seerr:latest
     init: true
     restart: unless-stopped
@@ -200,6 +216,7 @@ services:
 
   sms-bridge:
     container_name: sms-bridge
+    mem_limit: 128m
     image: python:3.13-slim@sha256:ffb752e139c0a19692a43af8d8523b274222dd68eebad5d583b45c2201c6e30a
     command: python -u /app/bridge.py
     init: true
@@ -236,6 +253,7 @@ services:
 
   ntfy:
     container_name: ntfy
+    mem_limit: 128m
     image: binwiederhier/ntfy:2.28.0@sha256:6ef4b819f722fccdc036af611c4774cfdc2de821ab74fdd48bbf4c9d6f8973da
     command: serve
     restart: unless-stopped
@@ -260,6 +278,7 @@ services:
 
   qbittorrent:
     container_name: qbittorrent
+    mem_limit: 1g
     image: lscr.io/linuxserver/qbittorrent
     restart: unless-stopped
     labels:
@@ -282,6 +301,7 @@ services:
 
   flood:
     container_name: flood
+    mem_limit: 512m
     image: jesec/flood:latest
     restart: unless-stopped
     labels:
@@ -309,6 +329,7 @@ services:
 
   unpackerr:
     container_name: unpackerr
+    mem_limit: 128m
     image: golift/unpackerr
     restart: unless-stopped
     labels:
@@ -333,6 +354,7 @@ services:
 
   immich-server:
     container_name: immich-server
+    mem_limit: 2g
     image: ghcr.io/immich-app/immich-server:v3.2.2
     restart: unless-stopped
     labels:
@@ -359,6 +381,7 @@ services:
 
   immich-machine-learning:
     container_name: immich-machine-learning
+    mem_limit: 2g
     image: ghcr.io/immich-app/immich-machine-learning:v3.2.2
     restart: unless-stopped
     labels:
@@ -372,6 +395,7 @@ services:
 
   immich-redis:
     container_name: immich-redis
+    mem_limit: 128m
     image: redis:6.2-alpine
     restart: unless-stopped
     labels:
@@ -381,6 +405,7 @@ services:
 
   immich-postgres:
     container_name: immich-postgres
+    mem_limit: 512m
     image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0
     restart: unless-stopped
     shm_size: 128mb
@@ -398,6 +423,7 @@ services:
 
   romm-db:
     container_name: romm-db
+    mem_limit: 384m
     image: mariadb:12
     restart: unless-stopped
     labels:
@@ -420,6 +446,7 @@ services:
 
   romm:
     container_name: romm
+    mem_limit: 768m
     image: rommapp/romm:5
     restart: unless-stopped
     labels:
@@ -451,6 +478,7 @@ services:
 
   portainer:
     container_name: portainer
+    mem_limit: 256m
     image: portainer/portainer-ce
     restart: unless-stopped
     labels:
@@ -466,6 +494,7 @@ services:
 
   nginx-proxy-manager:
     container_name: nginx-proxy-manager
+    mem_limit: 512m
     image: jc21/nginx-proxy-manager:2
     restart: unless-stopped
     labels:
@@ -488,6 +517,7 @@ services:
 
   scrutiny:
     container_name: scrutiny
+    mem_limit: 384m
     image: ghcr.io/analogj/scrutiny:master-omnibus
     restart: unless-stopped
     labels:
@@ -511,6 +541,7 @@ services:
 
   watchtower:
     container_name: watchtower
+    mem_limit: 128m
     image: containrrr/watchtower:latest
     restart: unless-stopped
     labels:
@@ -529,6 +560,7 @@ services:
 
   uptime-kuma:
     container_name: uptime-kuma
+    mem_limit: 512m
     image: louislam/uptime-kuma:2
     restart: unless-stopped
     labels:
@@ -543,6 +575,7 @@ services:
 
   speedtest-tracker:
     container_name: speedtest-tracker
+    mem_limit: 384m
     image: lscr.io/linuxserver/speedtest-tracker:latest
     restart: unless-stopped
     labels:
@@ -565,6 +598,7 @@ services:
 
   glance:
     container_name: glance
+    mem_limit: 128m
     image: glanceapp/glance
     restart: unless-stopped
     labels:
@@ -723,6 +757,7 @@ services:
 
   forgejo:
     container_name: forgejo
+    mem_limit: 512m
     image: codeberg.org/forgejo/forgejo:16
     restart: unless-stopped
     labels:
@@ -750,6 +785,7 @@ services:
 
   duckdns:
     container_name: duckdns
+    mem_limit: 64m
     image: lscr.io/linuxserver/duckdns
     restart: unless-stopped
     labels:

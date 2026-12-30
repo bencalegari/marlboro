@@ -142,13 +142,31 @@ configure_kernel_tuning() {
   local destination candidate
   destination=/etc/sysctl.d/60-marlboro.conf
   candidate=$(mktemp)
-  # The game server and the media stack share 8 GB. A high swappiness lets the
-  # kernel page out idle Valheim heap, and faulting it back in during a tick
-  # shows up to players as a stutter, so keep reclaim biased towards cache.
-  printf 'vm.swappiness = 10\nvm.vfs_cache_pressure = 50\nvm.dirty_ratio = 10\nvm.dirty_background_ratio = 5\n' > "$candidate"
+  # Swap goes to zram first (see configure_zram), and a page in compressed RAM
+  # is far cheaper to fault back than a dropped file page read from disk, so
+  # bias reclaim towards anonymous memory. page-cluster 0 stops the kernel
+  # reading swap ahead in 8-page batches, which only pays off on a disk.
+  printf 'vm.swappiness = 150\nvm.page-cluster = 0\nvm.vfs_cache_pressure = 50\nvm.dirty_ratio = 10\nvm.dirty_background_ratio = 5\n' > "$candidate"
   if ! sudo cmp -s "$candidate" "$destination"; then
     sudo install -D -m 0644 "$candidate" "$destination"
     sudo sysctl -q --load="$destination"
+  fi
+  rm -f "$candidate"
+}
+
+configure_zram() {
+  # About 7 GB of RAM carries the homelab and a desktop browser. Compressed swap
+  # in RAM (zstd, typically 3-4x) roughly doubles what fits before the disk
+  # swap partition, which stays as a lower-priority overflow, has to be touched.
+  local destination candidate
+  install_apt_packages systemd-zram-generator
+  destination=/etc/systemd/zram-generator.conf
+  candidate=$(mktemp)
+  printf '[zram0]\nzram-size = ram / 2\ncompression-algorithm = zstd\nswap-priority = 100\n' > "$candidate"
+  if ! sudo cmp -s "$candidate" "$destination"; then
+    sudo install -D -m 0644 "$candidate" "$destination"
+    sudo systemctl daemon-reload
+    sudo systemctl restart systemd-zram-setup@zram0.service
   fi
   rm -f "$candidate"
 }
@@ -318,6 +336,7 @@ bootstrap_host_tools
 configure_docker_daemon
 configure_system_dns
 configure_network_services
+configure_zram
 configure_kernel_tuning
 configure_zsa_keyboard_access
 configure_login_prompt
