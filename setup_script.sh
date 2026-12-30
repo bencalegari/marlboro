@@ -412,6 +412,35 @@ UNIT
     || warn "could not enable valheim-world-backup.timer"
 }
 
+configure_login_prompt() {
+  # The immurok BLE fingerprint key unlocks the session out of band (its daemon
+  # runs `loginctl unlock-session` after a match); it is not in the GDM PAM
+  # stack. The SSSD smart-card profile put a `pam_sss require_cert_auth` step
+  # first in common-auth, so every lock-screen unlock showed "Please insert
+  # smart card". There is no smart card here and sssd is not running, so drop
+  # that profile and GNOME's smart-card option, and have the prompt mention the
+  # fingerprint key instead. pam_unix's "Password" label can't be changed, but
+  # GNOME shows a pam_echo info message beside it.
+  local gdm_pam=/etc/pam.d/gdm-password greeter=/etc/gdm3/greeter.dconf-defaults
+  local message="auth    optional        pam_echo.so Fingerprint or enter password"
+  if grep -q 'pam_sss.so.*cert_auth' /etc/pam.d/common-auth; then
+    log "Removing the smart-card step from the login PAM stack"
+    sudo pam-auth-update --disable sss-smart-card-required sss-smart-card-optional
+  fi
+  if [ -f "$gdm_pam" ] && ! grep -qxF "$message" "$gdm_pam"; then
+    sudo cp -a "$gdm_pam" "$gdm_pam.marlboro.bak"
+    sudo sed -i "0,/^@include common-auth/s//$message\n@include common-auth/" "$gdm_pam"
+  fi
+  if [ -f "$greeter" ] && grep -q '^# *enable-smartcard-authentication=false' "$greeter"; then
+    sudo sed -i 's/^# *enable-smartcard-authentication=false/enable-smartcard-authentication=false/' "$greeter"
+  fi
+  # The lock screen runs in the user's own gnome-shell, so it reads the user's
+  # setting rather than the greeter's.
+  if gsettings writable org.gnome.login-screen enable-smartcard-authentication >/dev/null 2>&1; then
+    gsettings set org.gnome.login-screen enable-smartcard-authentication false
+  fi
+}
+
 configure_system_dns() {
   local destination candidate resolver changed=0
   destination=/etc/systemd/resolved.conf.d/adguard.conf
@@ -526,6 +555,7 @@ configure_system_dns
 configure_network_services
 configure_kernel_tuning
 configure_zsa_keyboard_access
+configure_login_prompt
 configure_valheim_world_storage
 configure_valheim_backups
 configure_valheim_mods
