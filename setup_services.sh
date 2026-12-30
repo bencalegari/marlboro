@@ -9,6 +9,9 @@ log()  { echo -e "\033[1;32m==>\033[0m $1" >&2; }
 warn() { echo -e "\033[1;33mWARNING:\033[0m $1" >&2; }
 err()  { echo -e "\033[1;31mERROR:\033[0m $1" >&2; exit 1; }
 
+# shellcheck source=lib/as_root.sh
+source "$SCRIPT_DIR/lib/as_root.sh"
+
 SONARR=http://localhost:8989
 RADARR=http://localhost:7878
 PROWLARR=http://localhost:9696
@@ -364,8 +367,8 @@ configure_adguard() {
     sleep 1
   done
   [ -f "$AG_YAML" ] || { warn "  AdGuard configuration is not available — skipping"; return; }
-  if ! sudo -v; then
-    warn "  sudo unavailable — set these manually in the AdGuard UI:"
+  if ! root_init; then
+    warn "  root access unavailable — set these manually in the AdGuard UI:"
     echo  "    Upstream DNS: add https://dns.cloudflare.com/dns-query" >&2
     echo  "    Rate limit: 300 (or 0)" >&2
     echo  "    Blocklists: EasyList, EasyPrivacy, Steven Black's Hosts" >&2
@@ -376,7 +379,7 @@ configure_adguard() {
   fi
   local candidate changed=unchanged
   candidate=$(mktemp)
-  sudo python3 - "$AG_YAML" >"$candidate" <<'PY'
+  as_root python3 - "$AG_YAML" >"$candidate" <<'PY'
 import sys, yaml
 source = sys.argv[1]
 with open(source) as f: cfg = yaml.safe_load(f) or {}
@@ -405,9 +408,9 @@ for rw in want_rewrites:
         rewrites.append(rw)
 yaml.safe_dump(cfg, sys.stdout, sort_keys=False, default_flow_style=False)
 PY
-  if ! sudo cmp -s "$candidate" "$AG_YAML"; then
+  if ! as_root cmp -s "$candidate" "$AG_YAML"; then
     (cd "$SCRIPT_DIR" && docker compose stop adguard >/dev/null)
-    if sudo install -m 0600 "$candidate" "$AG_YAML"; then
+    if as_root install -m 0600 "$candidate" "$AG_YAML"; then
       changed=changed
     else
       (cd "$SCRIPT_DIR" && docker compose up -d adguard >/dev/null)

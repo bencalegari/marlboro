@@ -16,6 +16,9 @@ log()  { echo -e "\033[1;32m==>\033[0m $1" >&2; }
 warn() { echo -e "\033[1;33mWARNING:\033[0m $1" >&2; }
 err()  { echo -e "\033[1;31mERROR:\033[0m $1" >&2; exit 1; }
 
+# shellcheck source=lib/as_root.sh
+source "$SCRIPT_DIR/lib/as_root.sh"
+
 install_apt_packages() {
   local package missing=()
   for package in "$@"; do
@@ -23,17 +26,17 @@ install_apt_packages() {
   done
   [ "${#missing[@]}" -eq 0 ] && return
   log "Installing: ${missing[*]}"
-  sudo apt-get update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing[@]}"
+  as_root apt-get update -qq
+  as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing[@]}"
 }
 
 install_docker() {
   command -v docker >/dev/null && docker compose version >/dev/null 2>&1 && return
   if command -v docker >/dev/null; then
-    sudo apt-get update -qq
+    as_root apt-get update -qq
     local compose_package
     for compose_package in docker-compose-plugin docker-compose-v2; do
-      if sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "$compose_package" \
+      if as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y "$compose_package" \
           && docker compose version >/dev/null 2>&1; then
         return
       fi
@@ -43,18 +46,18 @@ install_docker() {
   local architecture codename key_candidate source_candidate
   architecture=$(dpkg --print-architecture)
   codename=$(. /etc/os-release && printf '%s' "$VERSION_CODENAME")
-  sudo install -d -m 0755 /etc/apt/keyrings
+  as_root install -d -m 0755 /etc/apt/keyrings
   key_candidate=$(mktemp)
   curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o "$key_candidate"
-  sudo install -m 0644 "$key_candidate" /etc/apt/keyrings/docker.asc
+  as_root install -m 0644 "$key_candidate" /etc/apt/keyrings/docker.asc
   rm -f "$key_candidate"
   source_candidate=$(mktemp)
   printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu %s stable\n' \
     "$architecture" "$codename" > "$source_candidate"
-  sudo install -m 0644 "$source_candidate" /etc/apt/sources.list.d/docker.list
+  as_root install -m 0644 "$source_candidate" /etc/apt/sources.list.d/docker.list
   rm -f "$source_candidate"
-  sudo apt-get update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+  as_root apt-get update -qq
+  as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y \
     docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 }
 
@@ -65,25 +68,25 @@ install_onepassword_cli() {
   key_candidate=$(mktemp)
   curl -fsSL https://downloads.1password.com/linux/keys/1password.asc \
     | gpg --dearmor > "$key_candidate"
-  sudo install -m 0644 "$key_candidate" /usr/share/keyrings/1password-archive-keyring.gpg
+  as_root install -m 0644 "$key_candidate" /usr/share/keyrings/1password-archive-keyring.gpg
   rm -f "$key_candidate"
   source_candidate=$(mktemp)
   printf 'Types: deb\nURIs: https://downloads.1password.com/linux/debian/%s\nSuites: stable\nComponents: main\nArchitectures: %s\nSigned-By: /usr/share/keyrings/1password-archive-keyring.gpg\n' \
     "$architecture" "$architecture" > "$source_candidate"
-  sudo install -m 0644 "$source_candidate" /etc/apt/sources.list.d/1password.sources
+  as_root install -m 0644 "$source_candidate" /etc/apt/sources.list.d/1password.sources
   rm -f "$source_candidate"
-  sudo apt-get update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y 1password-cli
+  as_root apt-get update -qq
+  as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y 1password-cli
 }
 
 ensure_docker_access() {
-  sudo systemctl enable docker >/dev/null
-  sudo systemctl is-active --quiet docker || sudo systemctl start docker
+  as_root systemctl enable docker >/dev/null
+  as_root systemctl is-active --quiet docker || as_root systemctl start docker
   docker info >/dev/null 2>&1 && return
-  sudo docker info >/dev/null 2>&1 || err "Docker daemon is unavailable."
+  as_root docker info >/dev/null 2>&1 || err "Docker daemon is unavailable."
   local user_name reexec_command
   user_name=$(id -un)
-  sudo usermod -aG docker "$user_name"
+  as_root usermod -aG docker "$user_name"
   printf -v reexec_command '%q' "$SCRIPT_DIR/setup_script.sh"
   log "Restarting setup with Docker group access"
   exec sg docker -c "exec $reexec_command"
@@ -91,7 +94,7 @@ ensure_docker_access() {
 
 bootstrap_host_tools() {
   command -v apt-get >/dev/null || err "This setup requires an apt-based Ubuntu host."
-  sudo -v
+  root_init
   install_apt_packages ca-certificates curl gnupg jq openssl unzip python3 python3-yaml
   install_docker
   install_onepassword_cli
@@ -106,8 +109,8 @@ configure_docker_daemon() {
   if [ -n "$active_root" ] && [ "$active_root" != "/mnt/tank/docker" ] && [ "$container_count" -gt 0 ]; then
     err "Docker uses $active_root with existing containers. Migrate it to /mnt/tank/docker before rerunning setup."
   fi
-  sudo install -d -m 0711 /mnt/tank/docker
-  changed=$(sudo python3 - <<'PY'
+  as_root install -d -m 0711 /mnt/tank/docker
+  changed=$(as_root python3 - <<'PY'
 import json
 import os
 
@@ -134,7 +137,7 @@ PY
 )
   if [ "$changed" = "changed" ]; then
     log "Restarting Docker with managed storage and DNS"
-    sudo systemctl restart docker
+    as_root systemctl restart docker
   fi
 }
 
@@ -147,9 +150,9 @@ configure_kernel_tuning() {
   # bias reclaim towards anonymous memory. page-cluster 0 stops the kernel
   # reading swap ahead in 8-page batches, which only pays off on a disk.
   printf 'vm.swappiness = 150\nvm.page-cluster = 0\nvm.vfs_cache_pressure = 50\nvm.dirty_ratio = 10\nvm.dirty_background_ratio = 5\n' > "$candidate"
-  if ! sudo cmp -s "$candidate" "$destination"; then
-    sudo install -D -m 0644 "$candidate" "$destination"
-    sudo sysctl -q --load="$destination"
+  if ! as_root cmp -s "$candidate" "$destination"; then
+    as_root install -D -m 0644 "$candidate" "$destination"
+    as_root sysctl -q --load="$destination"
   fi
   rm -f "$candidate"
 }
@@ -163,10 +166,10 @@ configure_zram() {
   destination=/etc/systemd/zram-generator.conf
   candidate=$(mktemp)
   printf '[zram0]\nzram-size = ram / 2\ncompression-algorithm = zstd\nswap-priority = 100\n' > "$candidate"
-  if ! sudo cmp -s "$candidate" "$destination"; then
-    sudo install -D -m 0644 "$candidate" "$destination"
-    sudo systemctl daemon-reload
-    sudo systemctl restart systemd-zram-setup@zram0.service
+  if ! as_root cmp -s "$candidate" "$destination"; then
+    as_root install -D -m 0644 "$candidate" "$destination"
+    as_root systemctl daemon-reload
+    as_root systemctl restart systemd-zram-setup@zram0.service
   fi
   rm -f "$candidate"
 }
@@ -179,23 +182,23 @@ configure_smc_autopoweron() {
   [ -e /sys/bus/acpi/devices/APP0001:00 ] || return 0
   local src="$SCRIPT_DIR/host/smc-autopoweron" changed=0
   install_apt_packages build-essential "linux-headers-$(uname -r)"
-  sudo install -d /usr/local/src/smc-autopoweron
+  as_root install -d /usr/local/src/smc-autopoweron
   local pair from to mode
   for pair in "applesmc.c:/usr/local/src/smc-autopoweron/applesmc.c:0644" \
               "Makefile:/usr/local/src/smc-autopoweron/Makefile:0644" \
               "smc-autopoweron:/usr/local/sbin/smc-autopoweron:0755" \
               "smc-autopoweron.service:/etc/systemd/system/smc-autopoweron.service:0644"; do
     IFS=: read -r from to mode <<<"$pair"
-    if ! sudo cmp -s "$src/$from" "$to"; then
-      sudo install -m "$mode" "$src/$from" "$to"
+    if ! as_root cmp -s "$src/$from" "$to"; then
+      as_root install -m "$mode" "$src/$from" "$to"
       changed=1
     fi
   done
   # A changed driver source must be rebuilt.
-  [ "$changed" -eq 1 ] && sudo rm -rf /var/lib/smc-autopoweron
-  sudo systemctl daemon-reload
-  sudo systemctl enable smc-autopoweron.service >/dev/null
-  sudo systemctl start smc-autopoweron.service
+  [ "$changed" -eq 1 ] && as_root rm -rf /var/lib/smc-autopoweron
+  as_root systemctl daemon-reload
+  as_root systemctl enable smc-autopoweron.service >/dev/null
+  as_root systemctl start smc-autopoweron.service
 }
 
 configure_zsa_keyboard_access() {
@@ -214,10 +217,10 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="3297", MODE="0664", GROUP="plugdev", TAG+="
 SUBSYSTEMS=="usb", ATTRS{idVendor}=="3297", MODE:="0666", SYMLINK+="ignition_dfu"
 SUBSYSTEMS=="usb", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="df11", MODE:="0666", SYMLINK+="stm32_dfu"
 RULES
-  if ! sudo cmp -s "$candidate" "$destination"; then
-    sudo install -D -m 0644 "$candidate" "$destination"
-    sudo udevadm control --reload-rules
-    sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=usb
+  if ! as_root cmp -s "$candidate" "$destination"; then
+    as_root install -D -m 0644 "$candidate" "$destination"
+    as_root udevadm control --reload-rules
+    as_root udevadm trigger --subsystem-match=hidraw --subsystem-match=usb
   fi
   rm -f "$candidate"
 }
@@ -232,9 +235,9 @@ configure_internal_bluetooth_off() {
   destination=/etc/modprobe.d/marlboro-no-internal-bt.conf
   candidate=$(mktemp)
   printf '# Built-in BCM4364 Bluetooth (hci_uart) is unreliable; a USB adapter is used instead.\nblacklist hci_uart\n' > "$candidate"
-  if ! sudo cmp -s "$candidate" "$destination"; then
-    sudo install -D -m 0644 "$candidate" "$destination"
-    sudo modprobe -r hci_uart 2>/dev/null || true
+  if ! as_root cmp -s "$candidate" "$destination"; then
+    as_root install -D -m 0644 "$candidate" "$destination"
+    as_root modprobe -r hci_uart 2>/dev/null || true
   fi
   rm -f "$candidate"
 }
@@ -252,14 +255,14 @@ configure_login_prompt() {
   local message="auth    optional        pam_echo.so Fingerprint or enter password"
   if grep -q 'pam_sss.so.*cert_auth' /etc/pam.d/common-auth; then
     log "Removing the smart-card step from the login PAM stack"
-    sudo pam-auth-update --disable sss-smart-card-required sss-smart-card-optional
+    as_root pam-auth-update --disable sss-smart-card-required sss-smart-card-optional
   fi
   if [ -f "$gdm_pam" ] && ! grep -qxF "$message" "$gdm_pam"; then
-    sudo cp -a "$gdm_pam" "$gdm_pam.marlboro.bak"
-    sudo sed -i "0,/^@include common-auth/s//$message\n@include common-auth/" "$gdm_pam"
+    as_root cp -a "$gdm_pam" "$gdm_pam.marlboro.bak"
+    as_root sed -i "0,/^@include common-auth/s//$message\n@include common-auth/" "$gdm_pam"
   fi
   if [ -f "$greeter" ] && grep -q '^# *enable-smartcard-authentication=false' "$greeter"; then
-    sudo sed -i 's/^# *enable-smartcard-authentication=false/enable-smartcard-authentication=false/' "$greeter"
+    as_root sed -i 's/^# *enable-smartcard-authentication=false/enable-smartcard-authentication=false/' "$greeter"
   fi
   # The lock screen runs in the user's own gnome-shell, so it reads the user's
   # setting rather than the greeter's.
@@ -273,18 +276,18 @@ configure_system_dns() {
   destination=/etc/systemd/resolved.conf.d/adguard.conf
   candidate=$(mktemp)
   printf '[Resolve]\nDNS=1.1.1.1 8.8.8.8\nDNSStubListener=no\n' > "$candidate"
-  if ! sudo cmp -s "$candidate" "$destination"; then
-    sudo install -D -m 0644 "$candidate" "$destination"
+  if ! as_root cmp -s "$candidate" "$destination"; then
+    as_root install -D -m 0644 "$candidate" "$destination"
     changed=1
   fi
   rm -f "$candidate"
   resolver=/run/systemd/resolve/resolv.conf
   if [ "$(readlink -f /etc/resolv.conf 2>/dev/null || true)" != "$resolver" ]; then
-    sudo ln -sfn "$resolver" /etc/resolv.conf
+    as_root ln -sfn "$resolver" /etc/resolv.conf
     changed=1
   fi
   if [ "$changed" -eq 1 ]; then
-    sudo systemctl restart systemd-resolved
+    as_root systemctl restart systemd-resolved
   fi
 }
 
@@ -293,10 +296,10 @@ configure_network_services() {
   local unit
   for unit in systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service; do
     if systemctl is-enabled --quiet "$unit" 2>/dev/null; then
-      sudo systemctl disable --now "$unit"
+      as_root systemctl disable --now "$unit"
     fi
   done
-  sudo systemctl reset-failed systemd-networkd-wait-online.service 2>/dev/null || true
+  as_root systemctl reset-failed systemd-networkd-wait-online.service 2>/dev/null || true
 }
 
 ensure_password() {
@@ -466,6 +469,8 @@ SPEEDTEST_URL=http://192.168.0.10:8765
 SPEEDTEST_APP_KEY=$(pull_field "Marlboro NAS - Speedtest App Key" password)
 SPEEDTEST_TRACKER_API_TOKEN=$(pull_field "Marlboro NAS - Speedtest Tracker" api_token)
 GITHUB_TOKEN=$(pull_field "github.com" token)
+ADGUARD_USERNAME=$(pull_field "Marlboro NAS - AdGuard" username)
+ADGUARD_PASSWORD=$(pull_field "Marlboro NAS - AdGuard" password)
 TWILIO_ACCOUNT_SID=$(pull_field "Marlboro NAS - Twilio" account_sid)
 TWILIO_AUTH_TOKEN=$(pull_field "Marlboro NAS - Twilio" auth_token)
 TWILIO_FROM_NUMBER=$(pull_field "Marlboro NAS - Twilio" from_number)
@@ -633,7 +638,7 @@ MEDIA_DIRS=(/mnt/tank/media/movies /mnt/tank/media/tv /mnt/tank/downloads/comple
 
 if [ -d /mnt/tank ]; then
   for dir in "${MEDIA_DIRS[@]}"; do
-    [ -d "$dir" ] || sudo mkdir -p "$dir"
+    [ -d "$dir" ] || as_root mkdir -p "$dir"
   done
 
   needs_fix=false
@@ -665,7 +670,7 @@ dropin_effective() {
   systemctl show docker -p RequiresMountsFor 2>/dev/null | grep -q '/mnt/tank'
 }
 
-if ! sudo -n true 2>/dev/null; then
+if ! root_init; then
   if dropin_effective; then
     log "Docker wait-for-tank drop-in active"
   else
@@ -676,17 +681,17 @@ if ! sudo -n true 2>/dev/null; then
     echo "  systemctl show docker -p RequiresMountsFor   # verify: must list /mnt/tank"
   fi
 else
-  if [ "$(sudo cat "$DOCKER_DROPIN" 2>/dev/null)" != "$DOCKER_DROPIN_CONTENT" ]; then
+  if [ "$(as_root cat "$DOCKER_DROPIN" 2>/dev/null)" != "$DOCKER_DROPIN_CONTENT" ]; then
     log "Installing docker.service wait-for-tank drop-in..."
-    sudo mkdir -p "$(dirname "$DOCKER_DROPIN")"
-    printf '%s' "$DOCKER_DROPIN_CONTENT" | sudo tee "$DOCKER_DROPIN" >/dev/null
-    sudo chmod 644 "$DOCKER_DROPIN"
+    as_root mkdir -p "$(dirname "$DOCKER_DROPIN")"
+    printf '%s' "$DOCKER_DROPIN_CONTENT" | as_root tee "$DOCKER_DROPIN" >/dev/null
+    as_root chmod 644 "$DOCKER_DROPIN"
   fi
   if dropin_effective; then
     log "Docker wait-for-tank drop-in active"
   else
     log "Loading docker wait-for-tank drop-in (daemon-reload)..."
-    sudo systemctl daemon-reload
+    as_root systemctl daemon-reload
     dropin_effective || log "WARNING: drop-in still not effective after reload — a reboot may be required"
   fi
 fi
@@ -819,8 +824,8 @@ configure_samba() {
   dpkg -s wsdd  &>/dev/null || need_pkgs+=(wsdd)
   if [ ${#need_pkgs[@]} -gt 0 ]; then
     log "  installing: ${need_pkgs[*]}"
-    sudo apt-get update -qq
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "${need_pkgs[@]}"
+    as_root apt-get update -qq
+    as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y "${need_pkgs[@]}"
   else
     log "  samba + wsdd already installed"
   fi
@@ -828,14 +833,14 @@ configure_samba() {
   local SMB_PASS; SMB_PASS=$(pull_field "$SMB_ITEM" password)
   [ -n "$SMB_PASS" ] || { log "  WARNING: '$SMB_ITEM' password blank in 1Password — skipping Samba"; return; }
   id "$SMB_USER" &>/dev/null || { log "  WARNING: unix user '$SMB_USER' missing — skipping Samba"; return; }
-  if sudo pdbedit -L 2>/dev/null | grep -q "^${SMB_USER}:"; then
+  if as_root pdbedit -L 2>/dev/null | grep -q "^${SMB_USER}:"; then
     log "  syncing SMB password for '$SMB_USER'"
-    printf '%s\n%s\n' "$SMB_PASS" "$SMB_PASS" | sudo smbpasswd -s "$SMB_USER"
+    printf '%s\n%s\n' "$SMB_PASS" "$SMB_PASS" | as_root smbpasswd -s "$SMB_USER"
   else
     log "  adding SMB user '$SMB_USER'"
-    printf '%s\n%s\n' "$SMB_PASS" "$SMB_PASS" | sudo smbpasswd -s -a "$SMB_USER"
+    printf '%s\n%s\n' "$SMB_PASS" "$SMB_PASS" | as_root smbpasswd -s -a "$SMB_USER"
   fi
-  sudo smbpasswd -e "$SMB_USER" >/dev/null
+  as_root smbpasswd -e "$SMB_USER" >/dev/null
 
   local d
   for d in /mnt/tank/media /mnt/tank/downloads; do
@@ -907,8 +912,8 @@ EOF
     log "  WARNING: testparm rejected smb.conf — skipping Samba restart"
     return
   fi
-  if ! sudo cmp -s "$samba_candidate" /etc/samba/smb.conf; then
-    sudo install -D -m 0644 "$samba_candidate" /etc/samba/smb.conf
+  if ! as_root cmp -s "$samba_candidate" /etc/samba/smb.conf; then
+    as_root install -D -m 0644 "$samba_candidate" /etc/samba/smb.conf
     samba_changed=1
     log "  updated /etc/samba/smb.conf"
   fi
@@ -931,8 +936,8 @@ EOF
   </service>
 </service-group>
 EOF
-  if ! sudo cmp -s "$avahi_candidate" /etc/avahi/services/samba.service; then
-    sudo install -D -m 0644 "$avahi_candidate" /etc/avahi/services/samba.service
+  if ! as_root cmp -s "$avahi_candidate" /etc/avahi/services/samba.service; then
+    as_root install -D -m 0644 "$avahi_candidate" /etc/avahi/services/samba.service
     avahi_changed=1
     log "  updated /etc/avahi/services/samba.service"
   fi
@@ -960,32 +965,32 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 EOF
-    if ! sudo cmp -s "$wsdd_candidate" /etc/systemd/system/wsdd.service; then
-      sudo install -D -m 0644 "$wsdd_candidate" /etc/systemd/system/wsdd.service
-      sudo systemctl daemon-reload
+    if ! as_root cmp -s "$wsdd_candidate" /etc/systemd/system/wsdd.service; then
+      as_root install -D -m 0644 "$wsdd_candidate" /etc/systemd/system/wsdd.service
+      as_root systemctl daemon-reload
       wsdd_changed=1
       log "  updated /etc/systemd/system/wsdd.service"
     fi
     rm -f "$wsdd_candidate"
   fi
 
-  sudo systemctl enable smbd >/dev/null 2>&1 || true
-  if [ "$samba_changed" -eq 1 ] || ! sudo systemctl is-active --quiet smbd; then
-    sudo systemctl restart smbd \
+  as_root systemctl enable smbd >/dev/null 2>&1 || true
+  if [ "$samba_changed" -eq 1 ] || ! as_root systemctl is-active --quiet smbd; then
+    as_root systemctl restart smbd \
       || { log "  WARNING: smbd failed to start — check: sudo systemctl status smbd"; return; }
   fi
-  sudo systemctl enable nmbd >/dev/null 2>&1 || true
-  if [ "$samba_changed" -eq 1 ] || ! sudo systemctl is-active --quiet nmbd; then
-    sudo systemctl restart nmbd || log "  WARNING: nmbd failed to start — SMB discovery degraded"
+  as_root systemctl enable nmbd >/dev/null 2>&1 || true
+  if [ "$samba_changed" -eq 1 ] || ! as_root systemctl is-active --quiet nmbd; then
+    as_root systemctl restart nmbd || log "  WARNING: nmbd failed to start — SMB discovery degraded"
   fi
-  sudo systemctl enable avahi-daemon >/dev/null 2>&1 || true
-  if [ "$avahi_changed" -eq 1 ] || ! sudo systemctl is-active --quiet avahi-daemon; then
-    sudo systemctl restart avahi-daemon || log "  WARNING: avahi-daemon failed to start — SMB discovery degraded"
+  as_root systemctl enable avahi-daemon >/dev/null 2>&1 || true
+  if [ "$avahi_changed" -eq 1 ] || ! as_root systemctl is-active --quiet avahi-daemon; then
+    as_root systemctl restart avahi-daemon || log "  WARNING: avahi-daemon failed to start — SMB discovery degraded"
   fi
   if command -v wsdd &>/dev/null; then
-    sudo systemctl enable wsdd >/dev/null 2>&1 || true
-    if [ "$wsdd_changed" -eq 1 ] || ! sudo systemctl is-active --quiet wsdd; then
-      sudo systemctl restart wsdd || log "  WARNING: wsdd failed to start — SMB discovery degraded"
+    as_root systemctl enable wsdd >/dev/null 2>&1 || true
+    if [ "$wsdd_changed" -eq 1 ] || ! as_root systemctl is-active --quiet wsdd; then
+      as_root systemctl restart wsdd || log "  WARNING: wsdd failed to start — SMB discovery degraded"
     fi
   fi
   log "  Samba live — shares: media (rw), downloads (rw); user $SMB_USER"

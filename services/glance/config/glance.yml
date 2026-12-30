@@ -331,6 +331,159 @@ pages:
       - size: full
         widgets:
           - type: docker-containers
+            containers:
+              adguard:
+                name: AdGuard Home
+                icon: di:adguard-home
+                url: http://192.168.0.10:3001
+                description: DNS ad blocking
+              bazarr:
+                name: Bazarr
+                icon: di:bazarr
+                url: http://192.168.0.10:6767
+                description: Subtitles
+              duckdns:
+                name: DuckDNS
+                icon: di:duckdns
+                parent: nginx-proxy-manager
+              flaresolverr:
+                name: FlareSolverr
+                icon: di:flaresolverr
+                parent: prowlarr
+              flood:
+                name: Flood
+                icon: di:flood
+                url: http://192.168.0.10:3004
+                description: Torrent UI
+              forgejo:
+                name: Forgejo
+                icon: di:forgejo
+                url: http://192.168.0.10:3003
+                description: Git hosting
+              glance:
+                name: Glance
+                icon: di:glance
+                url: http://192.168.0.10:8080
+                description: This dashboard
+              immich-server:
+                name: Immich
+                icon: di:immich
+                url: http://192.168.0.10:2283
+                description: Photos & videos
+                id: immich
+              immich-machine-learning:
+                name: Machine Learning
+                icon: di:immich
+                parent: immich
+              immich-postgres:
+                name: Postgres
+                icon: di:postgres
+                parent: immich
+              immich-redis:
+                name: Redis
+                icon: di:redis
+                parent: immich
+              jellyfin:
+                name: Jellyfin
+                icon: di:jellyfin
+                url: http://192.168.0.10:8096
+                description: Media server
+              nginx-proxy-manager:
+                name: Nginx Proxy Manager
+                icon: di:nginx-proxy-manager
+                url: http://192.168.0.10:81
+                description: Reverse proxy
+                id: nginx-proxy-manager
+              ntfy:
+                name: ntfy
+                icon: di:ntfy
+                url: http://192.168.0.10:8194
+                description: Push notifications
+              plex:
+                name: Plex
+                icon: di:plex
+                url: http://192.168.0.10:32400/web
+                description: Media server
+              portainer:
+                name: Portainer
+                icon: di:portainer
+                url: http://192.168.0.10:9000
+                description: Container management
+              profilarr:
+                name: Profilarr
+                icon: di:profilarr
+                url: http://192.168.0.10:6868
+                description: Quality profiles
+              prowlarr:
+                name: Prowlarr
+                icon: di:prowlarr
+                url: http://192.168.0.10:9696
+                description: Indexers
+                id: prowlarr
+              qbittorrent:
+                name: qBittorrent
+                icon: di:qbittorrent
+                url: http://192.168.0.10:8181
+                description: Torrent client
+                id: qbittorrent
+              radarr:
+                name: Radarr
+                icon: di:radarr
+                url: http://192.168.0.10:7878
+                description: Movies
+              romm:
+                name: RomM
+                icon: di:romm
+                url: http://192.168.0.10:7070
+                description: ROM library
+                id: romm
+              romm-db:
+                name: MariaDB
+                icon: di:mariadb
+                parent: romm
+              scrutiny:
+                name: Scrutiny
+                icon: di:scrutiny
+                url: http://192.168.0.10:8085
+                description: Drive health
+              seerr:
+                name: Seerr
+                icon: di:seerr
+                url: http://192.168.0.10:5055
+                description: Media requests
+              sms-bridge:
+                name: SMS Bridge
+                icon: mdi:message-text-outline
+                description: Twilio SMS relay
+              sonarr:
+                name: Sonarr
+                icon: di:sonarr
+                url: http://192.168.0.10:8989
+                description: TV shows
+              speedtest-tracker:
+                name: Speedtest Tracker
+                icon: sh:speedtest-tracker
+                url: http://192.168.0.10:8765
+                description: Internet speed
+              unpackerr:
+                name: Unpackerr
+                icon: mdi:package-variant-closed
+                parent: qbittorrent
+              uptime-kuma:
+                name: Uptime Kuma
+                icon: di:uptime-kuma
+                url: http://192.168.0.10:3002
+                description: Uptime monitoring
+              watchtower:
+                name: Watchtower
+                icon: di:watchtower
+                description: Image auto-updates
+
+          - type: dns-stats
+            service: adguard
+            url: http://adguard:3001
+            username: ${ADGUARD_USERNAME}
+            password: ${ADGUARD_PASSWORD}
 
           - type: monitor
             title: Services
@@ -340,11 +493,13 @@ pages:
                 same-tab: true
               - title: Jellyfin (External)
                 url: http://marlboro-bc.duckdns.org
+                timeout: 10s
               - title: Plex
                 url: http://192.168.0.10:32400/web
                 same-tab: true
               - title: Plex (External)
                 url: https://plex.marlboro-bc.duckdns.org
+                timeout: 10s
                 alt-status-codes:
                   - 401
               - title: AdGuard Home

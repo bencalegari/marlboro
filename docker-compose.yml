@@ -615,6 +615,8 @@ services:
       - SPEEDTEST_URL=${SPEEDTEST_URL}
       - SPEEDTEST_TRACKER_API_TOKEN=${SPEEDTEST_TRACKER_API_TOKEN}
       - GITHUB_TOKEN=${GITHUB_TOKEN}
+      - ADGUARD_USERNAME=${ADGUARD_USERNAME}
+      - ADGUARD_PASSWORD=${ADGUARD_PASSWORD}
     volumes:
       - ./services/glance/config:/app/config
       - /var/run/docker.sock:/var/run/docker.sock:ro
