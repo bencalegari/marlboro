@@ -222,6 +222,23 @@ RULES
   rm -f "$candidate"
 }
 
+configure_internal_bluetooth_off() {
+  # The Mac mini's built-in Bluetooth (BCM4364 on hci_uart) runs unpatched ROM
+  # firmware and can't raise its UART baud rate under Linux; LE keyboards such
+  # as the ZSA Wireless Voyager would not pair with it. A USB adapter (TP-Link
+  # UB500, Realtek RTL8761BU via btusb) is used instead, so keep hci_uart from
+  # loading and leave the USB adapter as the only controller.
+  local destination candidate
+  destination=/etc/modprobe.d/marlboro-no-internal-bt.conf
+  candidate=$(mktemp)
+  printf '# Built-in BCM4364 Bluetooth (hci_uart) is unreliable; a USB adapter is used instead.\nblacklist hci_uart\n' > "$candidate"
+  if ! sudo cmp -s "$candidate" "$destination"; then
+    sudo install -D -m 0644 "$candidate" "$destination"
+    sudo modprobe -r hci_uart 2>/dev/null || true
+  fi
+  rm -f "$candidate"
+}
+
 configure_login_prompt() {
   # The immurok BLE fingerprint key unlocks the session out of band (its daemon
   # runs `loginctl unlock-session` after a match); it is not in the GDM PAM
@@ -367,6 +384,7 @@ configure_zram
 configure_kernel_tuning
 configure_smc_autopoweron
 configure_zsa_keyboard_access
+configure_internal_bluetooth_off
 configure_login_prompt
 if ! op whoami &>/dev/null; then
   log "Sign in to 1Password to continue"
