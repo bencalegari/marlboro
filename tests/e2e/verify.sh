@@ -19,8 +19,6 @@ while IFS= read -r name; do
 done <<'EOF'
 IMMICH_DB_PASSWORD
 QBIT_PASSWORD
-PTERO_APP_KEY
-PTERO_DB_PASSWORD
 EOF
 
 if [[ " $MARLBORO_COMPOSE_SERVICES " == *" jellyfin "* ]]; then
@@ -41,7 +39,6 @@ if [[ " $MARLBORO_COMPOSE_SERVICES " == *" portainer "* ]]; then
   [ "$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:9000/api/users/admin/check)" = "204" ]
   docker compose exec -T --user 1000:1000 forgejo forgejo admin user list | grep -q ben
   curl -fsS http://localhost:8085/api/settings | jq -e '.settings.metrics.status_threshold == 1' >/dev/null
-  jq -e '.["Marlboro NAS - Pterodactyl Client API"].api_token | length > 0' "$OP_MOCK_STORE" >/dev/null
 fi
 
 docker compose config --quiet

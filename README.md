@@ -56,14 +56,6 @@ In Seerr, send a test from the webhook notification settings. Publish `services/
 
 Only `/twilio/inbound` is exposed by the public SMS proxy host. `/seerr/hook` and `/healthz` remain internal.
 
-## Pterodactyl
-
-Import `services/pterodactyl/egg-valheim.json` and create the Valheim server with allocations `0.0.0.0:2456` and `0.0.0.0:2457`. Crossplay uses the PlayFab relay, so no router forward is required. The setup scripts create the administrator, client API key, IPv4-only game network, and reconcile crossplay and automatic updates.
-
-`valheim-joincode` publishes new join codes to ntfy. `valheim-autoupdate` restarts the server at 03:00 only when no players are connected, retrying until 06:00. If `pterodactyl_nw` already has IPv6 enabled, stop the game server, remove that network, rerun `setup_services.sh`, and restart Wings.
-
-Do not rotate `PTERO_APP_KEY`; it encrypts the Wings node token. Back up `services/pterodactyl/db`, `services/pterodactyl/panel-var`, and `/mnt/tank/pterodactyl` together.
-
 ## Tests
 
 The SMS bridge has unit tests. No dependencies, no Docker:
@@ -84,4 +76,4 @@ docker compose up -d
 ./setup_services.sh
 ```
 
-Back up `/mnt/tank`, `.env`, and stateful directories under `services/` before changing pinned database or application versions. Keep the Pterodactyl panel and Wings versions compatible. After a Docker engine upgrade, update `DOCKER_API_VERSION` to the server API reported by `docker version`.
+Back up `/mnt/tank`, `.env`, and stateful directories under `services/` before changing pinned database or application versions. After a Docker engine upgrade, update `DOCKER_API_VERSION` to the server API reported by `docker version`.

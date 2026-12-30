@@ -177,241 +177,6 @@ RULES
   rm -f "$candidate"
 }
 
-configure_valheim_world_storage() {
-  # Valheim's saves are small but write-heavy, and /mnt/tank is four SMR
-  # drives: chunk writes ran to nearly three seconds with nine players online
-  # and dropped to 18ms once the world sat on NVMe. Only worlds_local moves --
-  # the game binary and the SteamCMD tree stay on the array, where their bulk
-  # belongs and their read pattern costs nothing.
-  local uuid volume worlds root owner dropin reload=0
-  # Must match the default in backup_valheim_world.sh.
-  root=/var/lib/marlboro/valheim-worlds
-  dropin=/etc/systemd/system/docker.service.d/wait-for-valheim-world.conf
-
-  uuid=$(grep -oE 'VALHEIM_UUID=[0-9a-f-]+' "$SCRIPT_DIR/docker-compose.yml" | head -1 | cut -d= -f2)
-  [ -n "$uuid" ] || { warn "no VALHEIM_UUID in docker-compose.yml — skipping world storage"; return; }
-
-  volume=/mnt/tank/pterodactyl/volumes/$uuid
-  worlds=$volume/.config/unity3d/IronGate/Valheim/worlds_local
-  if [ ! -d "$volume" ]; then
-    log "Valheim volume not created yet — make the server in the panel, then rerun"
-    return
-  fi
-  owner=$(stat -c '%u:%g' "$volume")
-
-  sudo install -d -m 0755 "$(dirname "$root")"
-  sudo install -d -o "${owner%:*}" -g "${owner#*:}" -m 0755 "$root" "$worlds"
-
-  # Mounting an empty directory over a populated one hides the world rather
-  # than moving it, and Valheim answers an empty worlds_local by generating a
-  # brand new one. This is the restored-array case: seed the NVMe first.
-  if ! mountpoint -q "$worlds" \
-     && [ -n "$(sudo ls -A "$worlds" 2>/dev/null)" ] \
-     && [ -z "$(sudo ls -A "$root" 2>/dev/null)" ]; then
-    if [ -n "$(docker ps -q --filter "name=$uuid" 2>/dev/null)" ]; then
-      warn "a world exists at $worlds but $root is empty, and the server is running"
-      warn "  stop it in the panel and rerun — refusing to copy a live world"
-      return
-    fi
-    log "Seeding $root from the world already on the array"
-    sudo rsync -a "$worlds/" "$root/"
-    sudo diff -r -q "$worlds" "$root" >/dev/null \
-      || { warn "  copy did not verify — leaving the world on /mnt/tank"; return; }
-  fi
-
-  if ! grep -qF " $worlds none bind," /etc/fstab; then
-    sudo cp /etc/fstab "/etc/fstab.bak.$(date +%Y%m%d%H%M%S)"
-    printf '%s %s none bind,x-systemd.requires-mounts-for=/mnt/tank 0 0\n' "$root" "$worlds" \
-      | sudo tee -a /etc/fstab >/dev/null
-    reload=1
-  fi
-
-  # Docker already waits for /mnt/tank. The world is a second mount now, and a
-  # container built before it lands gets an empty directory and a fresh world,
-  # so docker has to wait for this one too.
-  if [ "$(sudo cat "$dropin" 2>/dev/null)" != "[Unit]
-RequiresMountsFor=$worlds" ]; then
-    sudo install -d -m 0755 "$(dirname "$dropin")"
-    printf '[Unit]\nRequiresMountsFor=%s\n' "$worlds" | sudo tee "$dropin" >/dev/null
-    sudo chmod 0644 "$dropin"
-    reload=1
-  fi
-
-  [ "$reload" -eq 1 ] && sudo systemctl daemon-reload
-  mountpoint -q "$worlds" || sudo mount "$worlds" \
-    || warn "could not bind mount $worlds — the world stays on /mnt/tank"
-}
-
-VALHEIM_BEPINEX=denikson/BepInExPack_Valheim/5.4.2350
-VALHEIM_MODS=(
-  Advize/PlantEverything/1.21.2
-  Akoozie/ValheimTune/0.7.9
-  # Broken on Valheim 1.0: https://github.com/nbusseneau/BetterCartographyTable/issues/21
-  # ValheimModding/Jotunn/2.30.2
-  # nbusseneau/Better_Cartography_Table/0.8.1
-)
-
-configure_valheim_mods() {
-  local uuid volume stamp desired staging package full name version url owner
-  uuid=$(grep -oE 'VALHEIM_UUID=[0-9a-f-]+' "$SCRIPT_DIR/docker-compose.yml" | head -1 | cut -d= -f2)
-  [ -n "$uuid" ] || { warn "no VALHEIM_UUID in docker-compose.yml — skipping mods"; return; }
-
-  volume=/mnt/tank/pterodactyl/volumes/$uuid
-  stamp=$volume/BepInEx/.marlboro-mods
-  if [ ! -d "$volume" ]; then
-    log "Valheim volume not created yet — make the server in the panel, then rerun"
-    return
-  fi
-
-  desired="# Managed by setup_script.sh configure_valheim_mods -- do not edit.
-layout 2"
-  for package in "$VALHEIM_BEPINEX" "${VALHEIM_MODS[@]}"; do
-    desired="$desired
-${package%/*} ${package##*/}"
-  done
-
-  if [ "$(sudo cat "$stamp" 2>/dev/null)" = "$desired" ]; then
-    log "Valheim mods already at the pinned versions"
-    return
-  fi
-
-  staging=$(mktemp -d)
-  # shellcheck disable=SC2064
-  trap "rm -rf '$staging'" RETURN
-
-  url="https://thunderstore.io/package/download/$VALHEIM_BEPINEX/"
-  if ! curl -fsSL -o "$staging/bepinex.zip" "$url"; then
-    warn "could not download $VALHEIM_BEPINEX — leaving the mods alone"
-    return
-  fi
-  unzip -q -o "$staging/bepinex.zip" -d "$staging/bepinex"
-  mkdir -p "$staging/tree/BepInEx/plugins" "$staging/tree/doorstop_libs"
-  cp -a "$staging/bepinex/BepInExPack_Valheim/BepInEx/core" "$staging/tree/BepInEx/core"
-  cp -a "$staging/bepinex/BepInExPack_Valheim/BepInEx/config/BepInEx.cfg" "$staging/BepInEx.cfg"
-  cp -a "$staging/bepinex/BepInExPack_Valheim/doorstop_libs/libdoorstop_x64.so" \
-        "$staging/tree/doorstop_libs/"
-  cp -a "$staging/bepinex/BepInExPack_Valheim/.doorstop_version" "$staging/tree/"
-
-  for package in "${VALHEIM_MODS[@]}"; do
-    full=${package%/*}; full=${full/\//-}
-    name=${package#*/}; name=${name%/*}
-    version=${package##*/}
-    url="https://thunderstore.io/package/download/$package/"
-    if ! curl -fsSL -o "$staging/mod.zip" "$url"; then
-      warn "could not download $name $version — leaving the mods alone"
-      return
-    fi
-    rm -rf "$staging/pkg"
-    if ! unzip -q -o "$staging/mod.zip" -d "$staging/pkg"; then
-      warn "could not unpack $name $version — leaving the mods alone"
-      return
-    fi
-    if [ -d "$staging/pkg/BepInEx" ]; then
-      cp -a "$staging/pkg/." "$staging/tree/"
-    else
-      mkdir -p "$staging/tree/BepInEx/plugins/$full"
-      cp -a "$staging/pkg/." "$staging/tree/BepInEx/plugins/$full/"
-    fi
-    rm -f "$staging/mod.zip"
-  done
-  printf '%s\n' "$desired" > "$staging/tree/BepInEx/.marlboro-mods"
-
-  owner=$(stat -c '%u:%g' "$volume")
-  sudo rm -rf "$volume/BepInEx/core" "$volume/BepInEx/plugins" "$volume/doorstop_libs"
-  sudo cp -a "$staging/tree/." "$volume/"
-  sudo install -d "$volume/BepInEx/config"
-  sudo test -f "$volume/BepInEx/config/BepInEx.cfg" \
-    || sudo cp -a "$staging/BepInEx.cfg" "$volume/BepInEx/config/BepInEx.cfg"
-  sudo chown -R "$owner" "$volume/BepInEx" "$volume/doorstop_libs" "$volume/.doorstop_version"
-
-  log "Valheim mods installed: ${VALHEIM_BEPINEX##*/} BepInEx + ${#VALHEIM_MODS[@]} plugin(s)"
-  warn "  restart the Valheim server to load them"
-}
-
-VALHEIM_TUNE_CFG='[Server]
-TargetFrameRate = 60
-
-[Sync]
-SendWindowBytes = 32768
-MinHeadroomBytes = 4096
-AllPeersPerRound = true
-RelayMinIntervalMs = 200
-
-[Steam]
-SendRateMaxBytesPerSec = 1048576'
-
-configure_valheim_tune() {
-  local uuid volume cfg marker owner
-  uuid=$(grep -oE 'VALHEIM_UUID=[0-9a-f-]+' "$SCRIPT_DIR/docker-compose.yml" | head -1 | cut -d= -f2)
-  [ -n "$uuid" ] || return
-  volume=/mnt/tank/pterodactyl/volumes/$uuid
-  [ -d "$volume/BepInEx" ] || return
-
-  cfg=$volume/BepInEx/config/akoozie.valheimtune.cfg
-  marker=$volume/BepInEx/.marlboro-valheimtune-cfg
-  if [ "$(sudo cat "$marker" 2>/dev/null)" = "$VALHEIM_TUNE_CFG" ]; then
-    log "ValheimTune config already applied"
-    return
-  fi
-
-  owner=$(stat -c '%u:%g' "$volume")
-  sudo install -d -o "${owner%:*}" -g "${owner#*:}" "$volume/BepInEx/config"
-  printf '%s\n' "$VALHEIM_TUNE_CFG" | sudo tee "$cfg" >/dev/null
-  printf '%s' "$VALHEIM_TUNE_CFG" | sudo tee "$marker" >/dev/null
-  sudo chown "$owner" "$cfg" "$marker"
-  log "ValheimTune config written"
-  warn "  restart the Valheim server to apply it"
-}
-
-configure_valheim_backups() {
-  # The world's own auto-backups live beside it on the NVMe and reach about a
-  # day back. This puts dated copies on the array and keeps a month.
-  local service=/etc/systemd/system/valheim-world-backup.service
-  local timer=/etc/systemd/system/valheim-world-backup.timer
-  local candidate changed=0
-  candidate=$(mktemp)
-
-  cat > "$candidate" <<UNIT
-[Unit]
-Description=Archive the Valheim world to /mnt/tank
-RequiresMountsFor=/mnt/tank
-After=docker.service
-
-[Service]
-Type=oneshot
-User=$(id -un)
-ExecStart=$SCRIPT_DIR/backup_valheim_world.sh
-UNIT
-  if ! sudo cmp -s "$candidate" "$service"; then
-    sudo install -D -m 0644 "$candidate" "$service"
-    changed=1
-  fi
-
-  # Persistent so a run missed while the host was down happens on the next
-  # boot rather than silently leaving a hole in the history.
-  cat > "$candidate" <<'UNIT'
-[Unit]
-Description=Nightly Valheim world archive
-
-[Timer]
-OnCalendar=*-*-* 04:00:00
-Persistent=true
-RandomizedDelaySec=5min
-
-[Install]
-WantedBy=timers.target
-UNIT
-  if ! sudo cmp -s "$candidate" "$timer"; then
-    sudo install -D -m 0644 "$candidate" "$timer"
-    changed=1
-  fi
-  rm -f "$candidate"
-
-  [ "$changed" -eq 1 ] && sudo systemctl daemon-reload
-  sudo systemctl enable --now valheim-world-backup.timer >/dev/null 2>&1 \
-    || warn "could not enable valheim-world-backup.timer"
-}
-
 configure_login_prompt() {
   # The immurok BLE fingerprint key unlocks the session out of band (its daemon
   # runs `loginctl unlock-session` after a match); it is not in the GDM PAM
@@ -556,10 +321,6 @@ configure_network_services
 configure_kernel_tuning
 configure_zsa_keyboard_access
 configure_login_prompt
-configure_valheim_world_storage
-configure_valheim_backups
-configure_valheim_mods
-configure_valheim_tune
 if ! op whoami &>/dev/null; then
   log "Sign in to 1Password to continue"
   eval "$(op signin)"
@@ -596,12 +357,6 @@ ensure_password "Marlboro NAS - Forgejo"                  "ben"
 ensure_password "Marlboro NAS - Samba"                    "bcalegari"
 
 ensure_secret   "Marlboro NAS - SMS Bridge"               "sms-bridge" "$(openssl rand -hex 32)"
-
-ensure_secret   "Marlboro NAS - Pterodactyl App Key"      "pterodactyl" "base64:$(openssl rand -base64 32)"
-ensure_secret   "Marlboro NAS - Pterodactyl Hashids"      "pterodactyl" "$(openssl rand -hex 10)"
-ensure_password "Marlboro NAS - Pterodactyl DB"           "pterodactyl"
-ensure_password "Marlboro NAS - Pterodactyl DB Root"      "root"
-ensure_password "Marlboro NAS - Pterodactyl Admin"        "ben"
 
 prompt_external_item "Marlboro NAS - DuckDNS" token
 prompt_external_item "Marlboro NAS - IGDB" client_id secret
@@ -653,11 +408,6 @@ SMS_ALLOWLIST=$(pull_field "Marlboro NAS - SMS Allowlist" allowlist)
 SMS_BRIDGE_HOOK_SECRET=$(pull_field "Marlboro NAS - SMS Bridge" password)
 SMS_BRIDGE_PUBLIC_URL=https://sms.marlboro-bc.duckdns.org/twilio/inbound
 SMS_DAILY_CAP=100
-PTERO_APP_KEY=$(pull_field "Marlboro NAS - Pterodactyl App Key" password)
-PTERO_HASHIDS_SALT=$(pull_field "Marlboro NAS - Pterodactyl Hashids" password)
-PTERO_DB_PASSWORD=$(pull_field "Marlboro NAS - Pterodactyl DB" password)
-PTERO_DB_ROOT_PASSWORD=$(pull_field "Marlboro NAS - Pterodactyl DB Root" password)
-PTERO_CLIENT_API_KEY=$(pull_field "Marlboro NAS - Pterodactyl Client API" api_token)
 EOF
 
   chmod 600 "$candidate"
@@ -839,18 +589,6 @@ if [ -d /mnt/tank ]; then
 else
   log "WARNING: /mnt/tank not mounted — skipping media directory setup"
 fi
-
-
-PTERO_DIRS=(/mnt/tank/pterodactyl/volumes /mnt/tank/pterodactyl/archives
-            /mnt/tank/pterodactyl/backups /mnt/tank/pterodactyl/logs /tmp/pterodactyl)
-
-for dir in "${PTERO_DIRS[@]}"; do
-  [ -d "$dir" ] || { sudo mkdir -p "$dir" && log "Created $dir"; }
-done
-
-for dir in db panel-var panel-logs wings-etc; do
-  [ -d "$SCRIPT_DIR/services/pterodactyl/$dir" ] || mkdir -p "$SCRIPT_DIR/services/pterodactyl/$dir"
-done
 
 
 DOCKER_DROPIN=/etc/systemd/system/docker.service.d/wait-for-tank.conf
@@ -1179,18 +917,15 @@ sync_arr_api_keys() {
 }
 
 wait_for_service_initialization() {
-  local attempt prowlarr_ready npm_ready panel_ready jellyfin_ready portainer_ready forgejo_ready scrutiny_ready
+  local attempt prowlarr_ready npm_ready jellyfin_ready portainer_ready forgejo_ready scrutiny_ready
   for attempt in {1..100}; do
-    prowlarr_ready=1 npm_ready=1 panel_ready=1 jellyfin_ready=1
+    prowlarr_ready=1 npm_ready=1 jellyfin_ready=1
     portainer_ready=1 forgejo_ready=1 scrutiny_ready=1
     if docker inspect prowlarr >/dev/null 2>&1; then
       grep -q '<ApiKey>[^<]' "$SCRIPT_DIR/services/prowlarr/config/config.xml" 2>/dev/null || prowlarr_ready=0
     fi
     if docker inspect nginx-proxy-manager >/dev/null 2>&1; then
       curl -fsS -m2 http://localhost:81/api/ >/dev/null 2>&1 || npm_ready=0
-    fi
-    if docker inspect pterodactyl-panel >/dev/null 2>&1; then
-      [ "$(docker inspect --format '{{.State.Health.Status}}' pterodactyl-panel 2>/dev/null || true)" = "healthy" ] || panel_ready=0
     fi
     if docker inspect jellyfin >/dev/null 2>&1; then
       curl -fsS -m2 http://localhost:8096/System/Info/Public >/dev/null 2>&1 || jellyfin_ready=0
@@ -1204,7 +939,7 @@ wait_for_service_initialization() {
     if docker inspect scrutiny >/dev/null 2>&1; then
       curl -fsS -m2 http://localhost:8085/api/settings >/dev/null 2>&1 || scrutiny_ready=0
     fi
-    if [ "$prowlarr_ready$npm_ready$panel_ready$jellyfin_ready$portainer_ready$forgejo_ready$scrutiny_ready" = "1111111" ]; then
+    if [ "$prowlarr_ready$npm_ready$jellyfin_ready$portainer_ready$forgejo_ready$scrutiny_ready" = "111111" ]; then
       return
     fi
     sleep 3

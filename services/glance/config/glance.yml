@@ -374,9 +374,6 @@ pages:
               - title: Immich
                 url: http://immich-server:2283
                 same-tab: true
-              - title: Pterodactyl
-                url: http://pterodactyl-panel:80
-                same-tab: true
               - title: Portainer
                 url: http://portainer:9000
                 same-tab: true
@@ -391,10 +388,6 @@ pages:
                 same-tab: true
               - title: SMS Bridge
                 url: http://sms-bridge:8080/healthz
-              - title: Valheim Join Code
-                url: http://valheim-joincode:8099/joincode.json
-              - title: Valheim Auto-Update
-                url: http://valheim-autoupdate:8098/autoupdate.json
 
           - type: custom-api
             title: Nginx Proxy Manager
@@ -521,10 +514,6 @@ pages:
                     url: http://192.168.0.10:2283
                   - title: RomM
                     url: http://192.168.0.10:7070
-                  - title: Pterodactyl
-                    url: http://192.168.0.10:8091
-                  - title: Valheim
-                    url: http://192.168.0.10:8091/server/0fe911ae
                   - title: Portainer
                     url: http://192.168.0.10:9000
                   - title: Nginx Proxy Manager
@@ -563,10 +552,6 @@ pages:
                     url: http://${TAILSCALE_HOSTNAME}:2283
                   - title: RomM
                     url: http://${TAILSCALE_HOSTNAME}:7070
-                  - title: Pterodactyl
-                    url: http://${TAILSCALE_HOSTNAME}:8091
-                  - title: Valheim
-                    url: http://${TAILSCALE_HOSTNAME}:8091/server/0fe911ae
                   - title: Portainer
                     url: http://${TAILSCALE_HOSTNAME}:9000
                   - title: Nginx Proxy Manager
@@ -707,60 +692,6 @@ pages:
               </div>
               </div>
 
-          - type: custom-api
-            title: Valheim
-            title-url: http://192.168.0.10:8091/server/0fe911ae
-            cache: 1m
-            url: http://pterodactyl-panel:80/api/client/servers/0fe911ae/resources
-            headers:
-              Authorization: Bearer ${PTERO_CLIENT_API_KEY}
-              Accept: application/json
-            subrequests:
-              limits:
-                url: http://pterodactyl-panel:80/api/client/servers/0fe911ae
-                headers:
-                  Authorization: Bearer ${PTERO_CLIENT_API_KEY}
-                  Accept: application/json
-              joincode:
-                url: http://valheim-joincode:8099/joincode.json
-            template: |
-              {{ $jc := .Subrequest "joincode" }}
-              {{ $code := "" }}
-              {{ $pw := "" }}
-              {{ if eq $jc.Response.StatusCode 200 }}
-                {{ $code = $jc.JSON.String "code" }}
-                {{ $pw = $jc.JSON.String "password" }}
-              {{ end }}
-              {{ if ne .Response.StatusCode 200 }}
-              <div class="flex items-center gap-10">
-                <div class="size-h3 color-negative">●</div>
-                <div class="grow min-width-0">
-                  <div class="size-h4 color-highlight">panel API {{ .Response.StatusCode }}</div>
-                  <div class="text-very-compact color-subdue text-truncate">{{ if $code }}join code {{ $code }}{{ else }}check API key{{ end }}</div>
-                  {{ if $pw }}<div class="text-very-compact color-subdue text-truncate">password {{ $pw }}</div>{{ end }}
-                </div>
-              </div>
-              {{ else }}
-              {{ $state := .JSON.String "attributes.current_state" }}
-              {{ $up := eq $state "running" }}
-              <div class="flex items-center gap-10">
-                {{ if $up }}<div class="size-h3 color-positive">●</div>
-                {{ else if eq $state "offline" }}<div class="size-h3 color-negative">●</div>
-                {{ else }}<div class="size-h3" style="color:#e0a54f">●</div>{{ end }}
-                <div class="grow min-width-0">
-                  <div class="size-h4 color-highlight">{{ $state }}{{ if $up }} · {{ .JSON.Float "attributes.resources.uptime" | mul 0.000000277778 | printf "%.1f" }}h{{ end }}</div>
-                  <div class="text-very-compact color-subdue text-truncate">{{ if $code }}join code {{ $code }}{{ else }}join code unknown{{ end }}</div>
-                  {{ if $pw }}<div class="text-very-compact color-subdue text-truncate">password {{ $pw }}</div>{{ end }}
-                </div>
-              </div>
-              {{ if $up }}
-              <ul class="list-horizontal-text">
-                <li>CPU {{ .JSON.Float "attributes.resources.cpu_absolute" | printf "%.1f" }}%</li>
-                <li>RAM {{ .JSON.Float "attributes.resources.memory_bytes" | mul 0.00000095367432 | printf "%.0f" }} / {{ (.Subrequest "limits").JSON.Float "attributes.limits.memory" | printf "%.0f" }} MiB</li>
-              </ul>
-              {{ end }}
-              {{ end }}
-
           - type: releases
             cache: 6h
             token: ${GITHUB_TOKEN}
@@ -779,8 +710,6 @@ pages:
               - jesec/flood
               - immich-app/immich
               - rommapp/romm
-              - pterodactyl/panel
-              - pterodactyl/wings
               - louislam/uptime-kuma
               - portainer/portainer
               - containrrr/watchtower

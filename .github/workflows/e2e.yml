@@ -16,7 +16,7 @@ jobs:
       matrix:
         services:
           - adguard qbittorrent sonarr radarr prowlarr jellyfin
-          - portainer forgejo scrutiny nginx-proxy-manager pterodactyl-panel
+          - portainer forgejo scrutiny nginx-proxy-manager
     env:
       COMPOSE_FILE: docker-compose.yml:tests/e2e/docker-compose.yml
       MARLBORO_COMPOSE_SERVICES: ${{ matrix.services }}

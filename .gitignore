@@ -42,18 +42,6 @@ services/sms-bridge/*
 !services/sms-bridge/site/
 !services/sms-bridge/site/*
 
-!services/pterodactyl/
-services/pterodactyl/*
-!services/pterodactyl/egg-valheim.json
-
-!services/valheim-joincode/
-services/valheim-joincode/*
-!services/valheim-joincode/watch.py
-
-!services/valheim-autoupdate/
-services/valheim-autoupdate/*
-!services/valheim-autoupdate/guard.py
-
 media/
 downloads/
 photos/
