@@ -743,6 +743,39 @@ PY
   gsettings set org.gnome.desktop.input-sources xkb-options "$wanted"
 }
 
+reconcile_toshy_keyboards() {
+  # Toshy treats unknown keyboards as PC keyboards, where Alt acts as Cmd and
+  # the Super key as Option. The Voyager layout already sends Meta from its Cmd
+  # position, so mark it as an Apple keyboard. This edit sits inside Toshy's
+  # kbtype_override slice, which its upgrades keep.
+  local config changed
+  config="$HOME/.config/toshy/toshy_config.py"
+  changed=$(CONFIG="$config" python3 - <<'PY'
+import os
+
+path = os.environ["CONFIG"]
+with open(path) as handle:
+    text = handle.read()
+entry = "    **{f'Wireless Voyager Slot {slot} Keyboard': 'Apple' for slot in range(1, 5)},\n"
+anchor = "    'My Keyboard Device Name': 'Apple',\n"
+if entry in text:
+    print("no")
+elif anchor not in text:
+    raise SystemExit(f"{path}: kbtype_override slice not found")
+else:
+    with open(path, "w") as handle:
+        handle.write(text.replace(anchor, anchor + entry, 1))
+    print("yes")
+PY
+)
+  if [ "$changed" = "yes" ]; then
+    log "Marking the ZSA Voyager as an Apple keyboard for Toshy"
+    systemctl --user restart toshy-config.service
+  else
+    log "Toshy already treats the ZSA Voyager as an Apple keyboard"
+  fi
+}
+
 configure_toshy() {
   # Toshy gives the desktop Mac-style shortcuts (Cmd+C/V/X/W/Q, Cmd+Tab, and
   # terminal-aware copy/paste). Its installer needs the logged-in GNOME
@@ -770,6 +803,7 @@ configure_toshy() {
     toshy_installed || err "Toshy installer finished without the toshy-config service"
     log "Toshy installed; log out and back in to pick up the input group"
   fi
+  reconcile_toshy_keyboards
   reconcile_toshy_xkb
 }
 
